@@ -1,5 +1,7 @@
-// Package video generates the avatar news video by submitting a job to the
-// LongCat-Video-Avatar-1.5 RunPod Serverless endpoint (see video/longcat-runpod).
+// Package video generates the avatar news video by submitting jobs to two
+// RunPod Serverless endpoints: LongCat-Video-Avatar-1.5 for the avatar video
+// (see video/longcat-runpod) and Kokoro-82M for narration TTS (see
+// video/kokoro-runpod).
 package video
 
 import (
@@ -13,7 +15,6 @@ import (
 	"math"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"time"
 )
@@ -36,6 +37,10 @@ const (
 	pollInterval = 15 * time.Second
 	// A100 queue waits (12-26min) plus ~42min of compute for a 60s video.
 	jobTimeout = 2 * time.Hour
+	// Kokoro runs on CPU with weights baked into the image (no cold-start
+	// download), so this only needs to cover worker spin-up plus synthesis
+	// time for a long script -- generous relative to the actual expected cost.
+	narrationTimeout = 5 * time.Minute
 )
 
 // VideoResponse describes the outcome of a video generation job.
@@ -45,6 +50,7 @@ type VideoResponse struct {
 	Duration float64 // seconds
 	JobID    string
 	Applied  map[string]any // inference args the handler reports it used
+	MemLog   []string       // VRAM checkpoints from the script's log_mem(), if present
 }
 
 // Options are the optional per-job inference settings. A nil field leaves the
@@ -55,24 +61,32 @@ type Options struct {
 	MaskFrameRange *int // larger reduces repeated motion; script default 3
 }
 
-// GenerateNarration synthesizes text to a WAV file with Kokoro by shelling out
-// to cmd/testttsprompt/generate_audio.py. This is the local dev path; it is to
-// be replaced by a serverless TTS step.
+// GenerateNarration synthesizes text to a WAV file by submitting a job to the
+// Kokoro-82M RunPod Serverless endpoint (see video/kokoro-runpod). Runs on a
+// CPU pool -- no GPU needed for this model.
 func GenerateNarration(text, outputPath string) error {
+	apiKey := os.Getenv("RUNPOD_API_KEY")
+	endpointID := os.Getenv("RUNPOD_KOKORO_ENDPOINT_ID")
+	if apiKey == "" || endpointID == "" {
+		return fmt.Errorf("RUNPOD_API_KEY and RUNPOD_KOKORO_ENDPOINT_ID must be set")
+	}
 	if err := os.MkdirAll(filepath.Dir(outputPath), 0755); err != nil {
 		return fmt.Errorf("create audio directory: %w", err)
 	}
-	cmd := exec.Command(
-		filepath.Join(".venv", "bin", "python3"),
-		filepath.Join("cmd", "testttsprompt", "generate_audio.py"),
-		text, outputPath,
-	)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
+
+	ctx, cancel := context.WithTimeout(context.Background(), narrationTimeout)
+	defer cancel()
+
+	_, output, err := submitAndAwaitJob(ctx, apiKey, endpointID, map[string]any{"text": text})
+	if err != nil {
 		return fmt.Errorf("kokoro narration failed: %w", err)
 	}
-	return nil
+
+	audioBytes, err := base64.StdEncoding.DecodeString(output.AudioB64)
+	if err != nil || len(audioBytes) == 0 {
+		return fmt.Errorf("kokoro job returned no decodable audio")
+	}
+	return os.WriteFile(outputPath, audioBytes, 0644)
 }
 
 // GenerateAvatarVideo submits imagePath (avatar with background already
@@ -122,55 +136,80 @@ func GenerateAvatarVideoWithOptions(imagePath, audioPath, outputPath string, opt
 	if opts.MaskFrameRange != nil {
 		input["mask_frame_range"] = *opts.MaskFrameRange
 	}
+	jobID, output, err := submitAndAwaitJob(ctx, apiKey, endpointID, input)
+	resp := &VideoResponse{Status: "error", Duration: duration, JobID: jobID}
+	if output != nil {
+		resp.MemLog = output.MemLog
+	}
+	if err != nil {
+		resp.Message = err.Error()
+		return resp, err
+	}
+
+	videoBytes, err := base64.StdEncoding.DecodeString(output.VideoB64)
+	if err != nil || len(videoBytes) == 0 {
+		return resp, fmt.Errorf("job %s returned no decodable video", jobID)
+	}
+	if err := os.WriteFile(outputPath, videoBytes, 0644); err != nil {
+		return resp, fmt.Errorf("write video: %w", err)
+	}
+	resp.Applied = output.Applied
+	resp.Status = "success"
+	return resp, nil
+}
+
+// jobOutput is the "output" object RunPod returns for a COMPLETED job, shared
+// across the LongCat and Kokoro endpoints -- each populates only its own fields.
+type jobOutput struct {
+	Error    string         `json:"error"`
+	VideoB64 string         `json:"video_b64"`
+	AudioB64 string         `json:"audio_b64"`
+	Applied  map[string]any `json:"applied"`
+	MemLog   []string       `json:"mem_log"` // VRAM checkpoints from LongCat's log_mem(), if present
+}
+
+// submitAndAwaitJob submits input to endpointID and polls until the job
+// reaches a terminal status, returning the job ID (even on error, for
+// diagnostics) alongside the decoded output on success.
+func submitAndAwaitJob(ctx context.Context, apiKey, endpointID string, input map[string]any) (jobID string, output *jobOutput, err error) {
 	payload := map[string]any{"input": input}
 	var submitted struct {
 		ID string `json:"id"`
 	}
 	if err := runpodRequest(ctx, http.MethodPost, fmt.Sprintf("%s/%s/run", runpodBaseURL, endpointID), apiKey, payload, &submitted); err != nil {
-		return nil, fmt.Errorf("submit job: %w", err)
+		return "", nil, fmt.Errorf("submit job: %w", err)
 	}
-	fmt.Printf("    📤 RunPod job submitted: %s\n", submitted.ID)
-	resp := &VideoResponse{Status: "error", Duration: duration, JobID: submitted.ID}
+	jobID = submitted.ID
+	fmt.Printf("    📤 RunPod job submitted: %s\n", jobID)
 
-	statusURL := fmt.Sprintf("%s/%s/status/%s", runpodBaseURL, endpointID, submitted.ID)
+	statusURL := fmt.Sprintf("%s/%s/status/%s", runpodBaseURL, endpointID, jobID)
 	for {
 		var job struct {
-			Status string `json:"status"`
-			Error  string `json:"error"`
-			Output struct {
-				VideoB64 string         `json:"video_b64"`
-				Error    string         `json:"error"`
-				Applied  map[string]any `json:"applied"`
-			} `json:"output"`
+			Status string    `json:"status"`
+			Error  string    `json:"error"`
+			Output jobOutput `json:"output"`
 		}
 		if err := runpodRequest(ctx, http.MethodGet, statusURL, apiKey, nil, &job); err != nil {
-			return resp, fmt.Errorf("poll job %s: %w", submitted.ID, err)
+			return jobID, nil, fmt.Errorf("poll job %s: %w", jobID, err)
 		}
 
 		switch job.Status {
 		case "COMPLETED":
 			if job.Output.Error != "" {
-				resp.Message = job.Output.Error
-				return resp, fmt.Errorf("job %s failed", submitted.ID)
+				// Return the output alongside the error rather than discarding
+				// it -- on an OOM, job.Output.MemLog holds the VRAM checkpoints
+				// up to the point of failure, which is exactly the data a
+				// memory-measurement run needs most.
+				return jobID, &job.Output, fmt.Errorf("job %s failed: %s", jobID, job.Output.Error)
 			}
-			videoBytes, err := base64.StdEncoding.DecodeString(job.Output.VideoB64)
-			if err != nil || len(videoBytes) == 0 {
-				return resp, fmt.Errorf("job %s returned no decodable video", submitted.ID)
-			}
-			if err := os.WriteFile(outputPath, videoBytes, 0644); err != nil {
-				return resp, fmt.Errorf("write video: %w", err)
-			}
-			resp.Applied = job.Output.Applied
-			resp.Status = "success"
-			return resp, nil
+			return jobID, &job.Output, nil
 		case "FAILED", "CANCELLED", "TIMED_OUT":
-			resp.Message = job.Error
-			return resp, fmt.Errorf("job %s ended with status %s", submitted.ID, job.Status)
+			return jobID, nil, fmt.Errorf("job %s ended with status %s: %s", jobID, job.Status, job.Error)
 		}
 
 		select {
 		case <-ctx.Done():
-			return resp, fmt.Errorf("job %s did not finish within %s (last status %s)", submitted.ID, jobTimeout, job.Status)
+			return jobID, nil, fmt.Errorf("job %s did not finish within the timeout (last status %s)", jobID, job.Status)
 		case <-time.After(pollInterval):
 		}
 	}

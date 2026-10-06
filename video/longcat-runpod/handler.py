@@ -15,7 +15,12 @@ Job output:
 {
     "video_b64": "<base64 MP4>",
     "output_file": "<name of the chosen mp4>",
-    "applied": {...}             # the optional args actually passed to the script
+    "applied": {...},            # the optional args actually passed to the script
+    "mem_log": [...]             # VRAM checkpoints from log_mem() in the script,
+                                  # one line per phase transition -- the last
+                                  # line's peak_allocated/peak_reserved is the
+                                  # true VRAM ceiling for the whole run, used to
+                                  # decide whether a smaller GPU tier would fit.
 }
 
 Model weights are expected on a RunPod Network Volume mounted at /runpod-volume,
@@ -177,8 +182,12 @@ def handler(job):
         env["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
 
         result = subprocess.run(cmd, cwd=REPO_DIR, capture_output=True, text=True, env=env)
+        # VRAM checkpoints from run_demo_avatar_single_lowmem.py's log_mem() --
+        # pulled out of the full stdout (which also has shard-load/tqdm noise)
+        # so the response stays small regardless of job outcome.
+        mem_log = [line for line in result.stdout.splitlines() if line.startswith("[MEM]")]
         if result.returncode != 0:
-            return {"error": f"inference failed: {result.stderr[-4000:]}"}
+            return {"error": f"inference failed: {result.stderr[-4000:]}", "mem_log": mem_log}
 
         # Multi-segment runs produce final_video.mp4 (concatenated, with
         # audio) alongside the individual segment_NNN.mp4 files -- prefer it.
@@ -195,7 +204,7 @@ def handler(job):
         with open(video_path, "rb") as f:
             video_b64 = base64.b64encode(f.read()).decode("utf-8")
 
-        return {"video_b64": video_b64, "output_file": chosen, "applied": applied}
+        return {"video_b64": video_b64, "output_file": chosen, "applied": applied, "mem_log": mem_log}
 
 
 runpod.serverless.start({"handler": handler})

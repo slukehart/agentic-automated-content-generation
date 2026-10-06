@@ -1,0 +1,7 @@
+# torch is installed separately in the Dockerfile from the CPU-only wheel
+# index -- the default PyPI wheel bundles CUDA binaries, which would bloat
+# this CPU-only image for no benefit.
+kokoro==0.9.4
+soundfile==0.13.1
+numpy
+runpod

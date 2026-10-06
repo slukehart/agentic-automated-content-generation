@@ -55,13 +55,29 @@ func main() {
 		if resp != nil && resp.Message != "" {
 			log.Printf("details: %s", resp.Message)
 		}
+		printMemLog(resp)
 		log.Fatalf("render failed: %v", err)
 	}
 
 	fmt.Printf("saved to: %s\n", out)
+	printMemLog(resp)
 	if resp.Applied == nil {
 		fmt.Println("handler reported no applied args (older image without the pass-through)")
 	} else {
 		fmt.Printf("handler applied: %v\n", resp.Applied)
+	}
+}
+
+// printMemLog prints the VRAM checkpoints from LongCat's log_mem(), if the
+// handler reported any -- the last line's peak_allocated/peak_reserved is the
+// true VRAM ceiling for the run.
+func printMemLog(resp *video.VideoResponse) {
+	if resp == nil || len(resp.MemLog) == 0 {
+		fmt.Println("no mem_log in response (older image without memory logging)")
+		return
+	}
+	fmt.Println("--- VRAM checkpoints ---")
+	for _, line := range resp.MemLog {
+		fmt.Println(line)
 	}
 }

@@ -44,6 +44,24 @@ def torch_gc():
     torch.cuda.ipc_collect()
 
 
+def log_mem(stage):
+    # allocated/reserved are the CURRENT snapshot at this point; peak_* is the
+    # running maximum since the single reset_peak_memory_stats() call at
+    # startup, so the last call's peak_* is the true VRAM ceiling for the
+    # whole run -- the number that determines whether a smaller GPU would fit.
+    if not torch.cuda.is_available():
+        return
+    allocated = torch.cuda.memory_allocated() / 1e9
+    reserved = torch.cuda.memory_reserved() / 1e9
+    peak_allocated = torch.cuda.max_memory_allocated() / 1e9
+    peak_reserved = torch.cuda.max_memory_reserved() / 1e9
+    print(
+        f"[MEM] {stage}: allocated={allocated:.2f}GB reserved={reserved:.2f}GB "
+        f"peak_allocated={peak_allocated:.2f}GB peak_reserved={peak_reserved:.2f}GB",
+        flush=True,
+    )
+
+
 def generate_random_uid():
     timestamp_part = str(int(time.time()))[-6:]
     random_part = str(random.randint(100000, 999999))
@@ -107,6 +125,8 @@ def generate(args):
     cp_split_hw = context_parallel_util.get_optimal_split(cp_size)
 
     device = torch.device(f"cuda:{local_rank}")
+    torch.cuda.reset_peak_memory_stats()
+    log_mem("baseline (before any model load)")
 
     # ===== PHASE 1: Encode text (load text encoder, use it, free it) =====
     print("[PHASE 1] Loading tokenizer + text encoder...")
@@ -116,6 +136,7 @@ def generate(args):
     text_encoder = UMT5EncoderModel.from_pretrained(base_model_dir, subfolder="text_encoder", torch_dtype=torch.bfloat16)
     text_encoder.to(device)
     text_encoder.eval()
+    log_mem("text encoder loaded (11B UMT5-XXL)")
 
     print("[PHASE 1] Encoding prompt...")
     with torch.no_grad():
@@ -133,12 +154,14 @@ def generate(args):
         prompt_embeds = text_encoder(text_input_ids, mask).last_hidden_state
         prompt_embeds = prompt_embeds.to(dtype=torch.bfloat16)
         prompt_embeds = prompt_embeds.view(1, 1, prompt_embeds.shape[1], -1)
+    log_mem("text encoder forward pass done")
 
     # Cache embeddings on CPU, free text encoder
     prompt_embeds_cpu = prompt_embeds.cpu()
     mask_cpu = mask.cpu()
     del text_encoder, text_inputs, text_input_ids, prompt_embeds
     torch_gc()
+    log_mem("text encoder freed")
     print("[PHASE 1] Text encoder freed.")
 
     # ===== PHASE 2: Process audio =====
@@ -146,6 +169,7 @@ def generate(args):
     audio_model_path = os.path.join(checkpoint_dir, 'whisper-large-v3')
     audio_encoder = get_audio_encoder(audio_model_path, "avatar-v1.5").to(device)
     audio_feature_extractor = get_audio_feature_extractor(audio_model_path, "avatar-v1.5")
+    log_mem("audio encoder loaded (Whisper-large-v3)")
 
     vocal_separator_path = os.path.join(checkpoint_dir, 'vocal_separator/Kim_Vocal_2.onnx')
     audio_output_dir_temp = Path("./audio_temp_file")
@@ -187,10 +211,12 @@ def generate(args):
 
     if torch.isnan(full_audio_emb).any():
         raise ValueError("Broken audio embedding with NaN values")
+    log_mem("audio embedding forward pass done")
 
     full_audio_emb_cpu = full_audio_emb.cpu()
     del temp_pipe, audio_encoder, audio_feature_extractor, vocal_separator
     torch_gc()
+    log_mem("audio models freed")
     print("[PHASE 2] Audio processed and models freed.")
 
     if os.path.exists(temp_vocal_path):
@@ -200,6 +226,7 @@ def generate(args):
     print("[PHASE 3] Loading VAE...")
     vae = AutoencoderKLWan.from_pretrained(base_model_dir, subfolder="vae", torch_dtype=torch.bfloat16)
     vae.to(device)
+    log_mem("VAE loaded")
 
     print("[PHASE 3] Loading INT8 DiT (streaming shards to avoid OOM)...")
     scheduler = FlowMatchEulerDiscreteScheduler.from_pretrained(checkpoint_dir, subfolder="scheduler", torch_dtype=torch.bfloat16)
@@ -293,6 +320,7 @@ def generate(args):
     # Move everything to GPU (including LoRA weights)
     pipe.to(device)
     torch_gc()
+    log_mem("DiT+VAE+LoRA resident on GPU (steady state before generation)")
 
     # Optimize: replace naive INT8 dequant with torchao's optimized kernels + torch.compile
     if args.use_torchao:
@@ -407,6 +435,7 @@ def generate(args):
         )
     else:
         raise NotImplementedError(f"Unsupported stage_1: {stage_1}")
+    log_mem("segment 1 generation done (denoising loop peak)")
 
     output, latent = output_tuple
     output = output[0]
@@ -458,6 +487,8 @@ def generate(args):
                 mask_frame_range=args.mask_frame_range,
                 use_distill=True,
             )
+            log_mem(f"segment {segment_idx + 1} generation done")
+
             output, latent = output_tuple
             output = output[0]
             new_video = [(output[i] * 255).astype(np.uint8) for i in range(output.shape[0])]
@@ -477,6 +508,12 @@ def generate(args):
 
             current_video = new_video
             torch_gc()
+            # "current allocated" here, after this iteration's own del+gc, is
+            # the real resident baseline carried into the next segment -- the
+            # number that answers whether memory genuinely grows per segment
+            # or whether segment N's higher reading above was just old+new
+            # segment data briefly coexisting before this cleanup ran.
+            log_mem(f"segment {segment_idx + 1} post-cleanup (resident baseline carried forward)")
 
         # Concat all segments + audio into final video
         if cp_rank == 0:
@@ -531,6 +568,7 @@ def generate(args):
             )
             print(f"  Final video: {final_video}")
 
+    log_mem("final (overall peak for this run)")
     print("[DONE] Generation complete!")
 
 

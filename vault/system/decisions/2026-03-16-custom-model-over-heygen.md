@@ -34,5 +34,5 @@ Volume target requires cost-per-video to be near zero after infrastructure costs
 
 ## Related
 
-- [[video-generation]] — Architecture of the replacement system
-- [[aws-gpu]] — Infrastructure for the custom model
+- [[video-generation]] — Architecture of the replacement system actually built (RunPod Serverless, not AWS — the AWS GPU plan this decision named was never implemented)
+- [[2026-09-22-video-hosting-cloud-comparison]] — the hosting/GPU decision that replaced the AWS plan referenced above

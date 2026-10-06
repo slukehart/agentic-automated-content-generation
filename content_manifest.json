@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "generated_at": "2026-02-12T22:56:22.881517-05:00",
+  "generated_at": "2026-10-06T15:58:42.250345-04:00",
   "items": [
     {
       "id": "news_20251216_141916",
@@ -1433,6 +1433,296 @@
           "url": "inbox_uploaded (publish_id: v_inbox_file~v2.7606193232174827534)",
           "posted_at": "2026-02-12T22:56:22.88-05:00",
           "error": "failed to initialize upload: TikTok API error: ok - "
+        },
+        "instagram": {
+          "posted": false
+        },
+        "twitter": {
+          "posted": false
+        },
+        "facebook": {
+          "posted": false
+        },
+        "linkedin": {
+          "posted": false
+        }
+      },
+      "analytics": {}
+    },
+    {
+      "id": "news_20260930_202332",
+      "created_at": "2026-09-30T21:05:42.447503-04:00",
+      "source": {
+        "url": "https://sports.yahoo.com/mlb/live/astros-white-sox-box-score-live-updates-starting-pitchers-highlights-stats-where-to-watch-wild-card-game-1-200000432.html",
+        "title": "White Sox vs. Astros live updates, news, starting pitchers for Game 1: Hagen Smith, AJ Blubaugh take the mound to open wild card - Yahoo Sports",
+        "published_at": "2026-09-30T21:05:42.447503-04:00",
+        "source_name": "sports.yahoo.com"
+      },
+      "content": {
+        "summary": "Major League Baseball's postseason begins with Game 1 of the Wild Card series between the Chicago White Sox and Houston Astros. Right-hander Hagen Smith takes the mound for the White Sox while AJ Blubaugh starts for the Astros in the matchup. The series features contrasting team trajectories as the Astros aim to extend their playoff run while the White Sox seek an upset. The game is being played at Minute Maid Park in Houston with first pitch scheduled for the evening. Live updates, box scores, and highlights are available through Yahoo Sports coverage. Both starting pitchers bring recent success into the contest with Smith and Blubaugh each posting strong regular season performances. The best-of-three series winner advances to face the top seed in the American League Division Series. This opening game sets the tone for the expanded playoff format.",
+        "word_count": 139,
+        "estimated_duration_seconds": 55
+      },
+      "media": {
+        "audio_path": "audio/news_20260930_202332.wav",
+        "video_path": "news_20260930_202332_final.mp4",
+        "duration_seconds": 52.2,
+        "resolution": "1280x720",
+        "avatar_id": "longcat-video-avatar-1.5"
+      },
+      "seo": {
+        "primary_keywords": [
+          "White Sox",
+          "Astros",
+          "Wild Card",
+          "Hagen Smith",
+          "AJ Blubaugh"
+        ],
+        "secondary_keywords": [
+          "MLB playoffs",
+          "starting pitchers",
+          "Houston Astros",
+          "Chicago White Sox",
+          "Game 1"
+        ],
+        "topics": [
+          "MLB",
+          "Baseball"
+        ],
+        "sentiment": "neutral",
+        "target_audience": [
+          "MLB fans",
+          "Baseball enthusiasts",
+          "Sports bettors"
+        ]
+      },
+      "platforms": {
+        "youtube": {
+          "title": "White Sox vs Astros Game 1: Smith vs Blubaugh | MLB Wild Card",
+          "description": "Live updates and analysis for Astros vs White Sox Wild Card Game 1. Hagen Smith starts for Chicago while AJ Blubaugh takes the mound for Houston. Get the latest box score, highlights and key moments from the playoff opener.",
+          "tags": [
+            "MLB",
+            "Wild Card",
+            "Astros",
+            "White Sox",
+            "Playoffs"
+          ],
+          "category_id": "25",
+          "default_language": "en",
+          "privacy_status": "public",
+          "timestamps": [
+            {
+              "time": "0:00",
+              "label": "Introduction"
+            },
+            {
+              "time": "0:15",
+              "label": "Starting Pitchers"
+            },
+            {
+              "time": "0:30",
+              "label": "Team Context"
+            },
+            {
+              "time": "0:45",
+              "label": "Series Preview"
+            }
+          ]
+        },
+        "tiktok": {
+          "caption": "White Sox vs Astros Wild Card Game 1 starts now! Smith vs Blubaugh on the mound 🔥 Who wins?",
+          "hashtags": [
+            "MLB",
+            "Playoffs",
+            "Astros",
+            "WhiteSox",
+            "WildCard"
+          ],
+          "privacy_level": "public",
+          "duet_enabled": true,
+          "stitch_enabled": true
+        },
+        "instagram": {
+          "caption": "⚾ Wild Card baseball is here!\n\nAstros host White Sox for Game 1 with Hagen Smith and AJ Blubaugh on the mound.\n\nWho takes the series opener?",
+          "hashtags": [
+            "MLB",
+            "WildCard",
+            "Astros",
+            "WhiteSox",
+            "Baseball"
+          ],
+          "location": null
+        },
+        "twitter": {
+          "tweet": "White Sox vs Astros Wild Card Game 1 is underway. Hagen Smith vs AJ Blubaugh. Who wins the opener?",
+          "hashtags": [
+            "MLB",
+            "WildCard"
+          ],
+          "reply_settings": "everyone"
+        },
+        "facebook": {
+          "message": "The MLB postseason opens with Game 1 of the Wild Card series between the Chicago White Sox and Houston Astros. Right-handers Hagen Smith and AJ Blubaugh get the starts as both teams battle for a spot in the Division Series. Follow live updates and key moments from the matchup.",
+          "link_description": "Live updates, box score and highlights from Astros vs White Sox Wild Card Game 1"
+        },
+        "linkedin": {
+          "post_text": "MLB postseason action begins with the Astros hosting the White Sox in Wild Card Game 1. Hagen Smith and AJ Blubaugh lead their respective rotations in this best-of-three series opener.",
+          "hashtags": [
+            "MLB",
+            "Baseball",
+            "Playoffs"
+          ]
+        }
+      },
+      "posting_status": {
+        "youtube": {
+          "posted": false
+        },
+        "tiktok": {
+          "posted": false
+        },
+        "instagram": {
+          "posted": false
+        },
+        "twitter": {
+          "posted": false
+        },
+        "facebook": {
+          "posted": false
+        },
+        "linkedin": {
+          "posted": false
+        }
+      },
+      "analytics": {}
+    },
+    {
+      "id": "news_20261006_144207",
+      "created_at": "2026-10-06T15:58:42.247719-04:00",
+      "source": {
+        "url": "https://www.nbcsports.com/nfl/profootballtalk/rumor-mill/news/eagles-offense-sputters-with-68-net-passing-yards-0-12-on-third-down-vs-rams",
+        "title": "Eagles’ offense sputters with 68 net passing yards, 0-12 on third down vs. Rams - NBC Sports",
+        "published_at": "2026-10-06T15:58:42.247719-04:00",
+        "source_name": "nbcsports.com"
+      },
+      "content": {
+        "summary": "The Philadelphia Eagles' offense struggled significantly during their matchup against the Los Angeles Rams, according to NBC Sports. The team recorded just 68 net passing yards and converted zero of 12 third-down attempts. This poor performance underscores ongoing issues with the Eagles' passing attack and ability to sustain drives. The Rams' defense limited opportunities effectively, forcing repeated punts and short possessions. The result highlights challenges for the Eagles in maintaining offensive rhythm under pressure. NBC Sports notes these statistics reflect broader inefficiencies in the team's play-calling and execution during the contest. The game provides context for the Eagles' season performance amid stiff competition in the NFL. Analysts point to the need for improved third-down efficiency to compete at a high level. This outcome serves as a benchmark for evaluating the offense moving forward. Source: NBC Sports.",
+        "word_count": 136,
+        "estimated_duration_seconds": 54
+      },
+      "media": {
+        "audio_path": "audio/news_20261006_144207.wav",
+        "video_path": "news_20261006_144207_final.mp4",
+        "duration_seconds": 58.65,
+        "resolution": "1280x720",
+        "avatar_id": "longcat-video-avatar-1.5"
+      },
+      "seo": {
+        "primary_keywords": [
+          "Eagles offense",
+          "Rams",
+          "NFL third down"
+        ],
+        "secondary_keywords": [
+          "passing yards",
+          "Eagles stats",
+          "Rams defense"
+        ],
+        "topics": [
+          "NFL",
+          "Football"
+        ],
+        "sentiment": "negative",
+        "target_audience": [
+          "NFL fans",
+          "Eagles supporters",
+          "Sports analysts"
+        ]
+      },
+      "platforms": {
+        "youtube": {
+          "title": "Eagles Offense Collapses: 68 Passing Yards, 0-12 Third Downs vs Rams",
+          "description": "The Philadelphia Eagles offense had a rough outing against the Los Angeles Rams with only 68 net passing yards and an 0-12 record on third downs. NBC Sports reports the details of this disappointing performance. Learn more about what went wrong for the Eagles in this matchup.",
+          "tags": [
+            "Eagles",
+            "NFL",
+            "Rams",
+            "Football",
+            "NFL Highlights"
+          ],
+          "category_id": "25",
+          "default_language": "en",
+          "privacy_status": "public",
+          "timestamps": [
+            {
+              "time": "0:00",
+              "label": "Introduction"
+            },
+            {
+              "time": "0:15",
+              "label": "Game Statistics"
+            },
+            {
+              "time": "0:30",
+              "label": "Third Down Failures"
+            },
+            {
+              "time": "0:45",
+              "label": "Conclusion"
+            }
+          ]
+        },
+        "tiktok": {
+          "caption": "Eagles offense tanks with 68 pass yards and 0-12 on 3rd downs vs Rams. What happened? Follow for more NFL breakdowns.",
+          "hashtags": [
+            "#Eagles",
+            "#NFL",
+            "#Rams",
+            "#Football",
+            "#NFLStats"
+          ],
+          "privacy_level": "public",
+          "duet_enabled": true,
+          "stitch_enabled": true
+        },
+        "instagram": {
+          "caption": "Eagles struggle big time 🔥\n68 net passing yards\n0-12 on third downs vs Rams\nTough night for the offense.\n\n#Eagles #NFL #Rams",
+          "hashtags": [
+            "#Eagles",
+            "#NFL",
+            "#Football",
+            "#Rams",
+            "#NFLNews"
+          ],
+          "location": null
+        },
+        "twitter": {
+          "tweet": "Eagles offense sputters: 68 net passing yards, 0-12 on third downs vs Rams. What's next for Philly? #Eagles #NFL",
+          "hashtags": [
+            "#Eagles",
+            "#NFL"
+          ],
+          "reply_settings": "everyone"
+        },
+        "facebook": {
+          "message": "The Eagles offense had a tough day against the Rams, managing just 68 net passing yards and failing on all 12 third-down tries. This performance raises questions about their offensive strategy moving forward. What adjustments do you think they need to make?",
+          "link_description": "Eagles offense struggles with low passing yards and third-down conversions in loss to Rams"
+        },
+        "linkedin": {
+          "post_text": "The Eagles' offensive performance against the Rams highlights the importance of execution and efficiency in high-stakes NFL matchups. With only 68 passing yards and zero third-down conversions, the team faces clear areas for improvement.",
+          "hashtags": [
+            "#NFL",
+            "#Leadership",
+            "#SportsBusiness"
+          ]
+        }
+      },
+      "posting_status": {
+        "youtube": {
+          "posted": false
+        },
+        "tiktok": {
+          "posted": false
         },
         "instagram": {
           "posted": false

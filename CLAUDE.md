@@ -6,9 +6,10 @@ Go-based pipeline that fetches news, generates AI metadata + video, and uploads 
 
 - **Language:** Go
 - **Entry point:** `main.go`
-- **Pipeline:** news fetch → metadata generation (Grok) → video generation (AWS GPU, WIP) → upload (YouTube, TikTok)
+- **Pipeline:** news fetch → metadata generation (Grok) → narration (Kokoro-82M, RunPod Serverless CPU) → avatar video (LongCat-Video-Avatar-1.5, RunPod Serverless GPU) → upload (YouTube, TikTok)
 - **Key packages:** `news/`, `metadata/`, `video/`, `media/`
-- **Config:** Environment variables — `NEWS_API_KEY`, `X_AI_KEY`, `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET`
+- **Video inference services:** `video/longcat-runpod/` (avatar video, deployed on an A40 48GB serverless endpoint) and `video/kokoro-runpod/` (narration TTS, deployed on a CPU serverless endpoint)
+- **Config:** Environment variables — `NEWS_API_KEY`, `X_AI_KEY`, `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET`, `RUNPOD_API_KEY`, `RUNPOD_ENDPOINT_ID` (LongCat), `RUNPOD_KOKORO_ENDPOINT_ID` (Kokoro, once deployed), `HF_TOKEN` (model downloads)
 
 ## Knowledge Vault (`vault/`)
 
