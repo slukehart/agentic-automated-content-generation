@@ -11,17 +11,144 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
 	"content-generation-automation/metadata"
 
-	grok "github.com/SimonMorphy/grok-go"
 	"github.com/joho/godotenv"
+	"golang.org/x/net/html"
 )
 
-// GenerateEnrichedNewsContent generates news summary with platform metadata
-// This is the MOST TOKEN-EFFICIENT approach: single API call for summary + all metadata
+// maxArticleTextChars bounds how much fetched article text is sent to the
+// model, to keep token cost predictable regardless of page length.
+const maxArticleTextChars = 12000
+
+var whitespaceRegexp = regexp.MustCompile(`\s+`)
+
+// skipTags are elements whose text content is never part of an article's
+// actual body (scripts, styles, nav/header/footer chrome).
+var skipTags = map[string]bool{
+	"script": true, "style": true, "noscript": true,
+	"nav": true, "footer": true, "header": true, "svg": true,
+}
+
+// fetchArticleText retrieves articleURL and extracts its visible text, so
+// GenerateEnrichedNewsContent can give the model the real article instead of
+// letting it guess content from the title alone (see that function's comment
+// for why that distinction matters). Returns "" on any failure — the prompt
+// is written to handle an empty article text by refusing to fabricate
+// content rather than erroring.
+func fetchArticleText(ctx context.Context, articleURL string) string {
+	req, err := http.NewRequestWithContext(ctx, "GET", articleURL, nil)
+	if err != nil {
+		log.Printf("Warning: failed to build article fetch request: %v", err)
+		return ""
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; ContentGenerationBot/1.0)")
+
+	client := &http.Client{Timeout: 20 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		log.Printf("Warning: failed to fetch article: %v", err)
+		return ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		log.Printf("Warning: article fetch returned status %d", resp.StatusCode)
+		return ""
+	}
+
+	doc, err := html.Parse(resp.Body)
+	if err != nil {
+		log.Printf("Warning: failed to parse article HTML: %v", err)
+		return ""
+	}
+
+	text := extractVisibleText(doc)
+	if len(text) > maxArticleTextChars {
+		text = text[:maxArticleTextChars]
+	}
+	return text
+}
+
+// extractVisibleText walks a parsed HTML document and concatenates the text
+// of every text node outside skipTags elements, collapsing whitespace.
+func extractVisibleText(doc *html.Node) string {
+	var sb strings.Builder
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		if n.Type == html.ElementNode && skipTags[n.Data] {
+			return
+		}
+		if n.Type == html.TextNode {
+			if t := strings.TrimSpace(n.Data); t != "" {
+				sb.WriteString(t)
+				sb.WriteString(" ")
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(doc)
+	return strings.TrimSpace(whitespaceRegexp.ReplaceAllString(sb.String(), " "))
+}
+
+// xaiResponsesRequest/Response model the subset of x.ai's Responses API
+// (https://api.x.ai/v1/responses) this package needs.
+type xaiResponsesRequest struct {
+	Model string                `json:"model"`
+	Input []xaiResponsesMessage `json:"input"`
+}
+
+type xaiResponsesMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+type xaiResponsesResponse struct {
+	Output []struct {
+		Type    string `json:"type"`
+		Content []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+	} `json:"output"`
+}
+
+// outputText concatenates the text of every output_text content item across
+// all message-type output items in a Responses API result.
+func (r *xaiResponsesResponse) outputText() string {
+	var sb strings.Builder
+	for _, item := range r.Output {
+		if item.Type != "message" {
+			continue
+		}
+		for _, c := range item.Content {
+			if c.Type == "output_text" {
+				sb.WriteString(c.Text)
+			}
+		}
+	}
+	return sb.String()
+}
+
+// generationModel is grok-4.7 for its lower per-token pricing ($2/$6 per M
+// in/out vs grok-3's $3/$15) — safe to use here since this call no longer
+// does agentic web search (see fetchArticleText): that approach was measured
+// at ~30x the cost of a plain completion for fetching one already-known URL
+// (3 autonomous search calls, ~100x the input tokens), for no quality benefit
+// over fetching the one URL ourselves and feeding it the real content.
+const generationModel = "grok-4.7"
+
+// GenerateEnrichedNewsContent generates news summary with platform metadata.
+// Fetches the real article text at article.ArticleUrl ourselves (fetchArticleText)
+// and gives it directly to the model, rather than asking the model to find or
+// guess the content itself — grok-3/4.7 have no real way to fetch a URL in a
+// plain completion call, and were observed fabricating details (including a
+// wrong publish year) by pattern-matching the headline against training data.
 func GenerateEnrichedNewsContent(article AiArticleParameters) (*EnrichedNewsContent, error) {
 	err := godotenv.Load()
 	if err != nil {
@@ -33,52 +160,62 @@ func GenerateEnrichedNewsContent(article AiArticleParameters) (*EnrichedNewsCont
 		return nil, fmt.Errorf("X_AI_KEY environment variable not set")
 	}
 
-	// Initialize client with extended timeout
-	client, err := grok.NewClientWithOptions(apiKey,
-		grok.WithTimeout(5*time.Minute),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create client: %w", err)
-	}
-
-	// Use the metadata generation prompt
-	systemPrompt := metadata.MetadataGenerationPrompt()
-	userPrompt := metadata.UserPromptForArticle(article.ArticleTitle, article.ArticleUrl)
-
-	fmt.Printf("Generating enriched content with metadata for: %s\n", article.ArticleTitle)
-
-	request := &grok.ChatCompletionRequest{
-		Model: "grok-3",
-		Messages: []grok.ChatCompletionMessage{
-			{
-				Role:    "system",
-				Content: systemPrompt,
-			},
-			{
-				Role:    "user",
-				Content: userPrompt,
-			},
-		},
-		Temperature: 0.7,
-		MaxTokens:   4000, // Enough for summary + all platform metadata
-	}
-	request.StreamOptions.IncludeUsage = true
-
-	// Send request with extended context timeout
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
-	response, err := grok.CreateChatCompletion(ctx, client, request)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create chat completion: %w", err)
+	articleText := fetchArticleText(ctx, article.ArticleUrl)
+	if articleText == "" {
+		log.Printf("Warning: could not fetch article text for %s; summary will rely on title only", article.ArticleUrl)
 	}
 
-	if len(response.Choices) == 0 {
-		return nil, fmt.Errorf("no response from Grok")
+	systemPrompt := metadata.MetadataGenerationPrompt()
+	userPrompt := metadata.UserPromptForArticle(article.ArticleTitle, article.ArticleUrl, articleText)
+
+	fmt.Printf("Generating enriched content with metadata for: %s\n", article.ArticleTitle)
+
+	reqBody, err := json.Marshal(xaiResponsesRequest{
+		Model: generationModel,
+		Input: []xaiResponsesMessage{
+			{Role: "system", Content: systemPrompt},
+			{Role: "user", Content: userPrompt},
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal request: %w", err)
+	}
+
+	httpReq, err := http.NewRequestWithContext(ctx, "POST", "https://api.x.ai/v1/responses", bytes.NewReader(reqBody))
+	if err != nil {
+		return nil, fmt.Errorf("failed to create request: %w", err)
+	}
+	httpReq.Header.Set("Authorization", "Bearer "+apiKey)
+	httpReq.Header.Set("Content-Type", "application/json")
+
+	httpClient := &http.Client{Timeout: 5 * time.Minute}
+	resp, err := httpClient.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("failed to send request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	bodyBytes, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read response: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("x.ai responses API request failed with status %d: %s", resp.StatusCode, string(bodyBytes))
+	}
+
+	var responsesResult xaiResponsesResponse
+	if err := json.Unmarshal(bodyBytes, &responsesResult); err != nil {
+		return nil, fmt.Errorf("failed to parse responses API result: %w", err)
 	}
 
 	// Extract the JSON response
-	rawResponse := response.Choices[0].Message.Content
+	rawResponse := responsesResult.outputText()
+	if rawResponse == "" {
+		return nil, fmt.Errorf("no output text from Grok (raw body: %s)", truncate(string(bodyBytes), 500))
+	}
 
 	// Clean up response (remove markdown code blocks if present)
 	rawResponse = strings.TrimSpace(rawResponse)

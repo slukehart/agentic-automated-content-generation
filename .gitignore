@@ -13,6 +13,7 @@ client_secret*.json
 news_video_*.mp4
 output*.mp4
 backgrounds/*
+!backgrounds/anchor_default.jpg
 
 
 # Python

@@ -3,7 +3,7 @@ type: decision
 component: video
 status: accepted
 created: 2026-09-22
-updated: 2026-10-06
+updated: 2026-10-13
 context: "Model selection for the HeyGen replacement (LatentSync/MuseTalk + Kokoro/Chatterbox) is proposed in [[video-avatar-model-selection]]; this note picks up the remaining open question — which cloud/GPU hosting option to run it on. Superseded by real build/test data: LongCat-Video-Avatar-1.5 on RunPod Serverless is built, deployed, and verified end-to-end at true production length (53s/17 segments) on an A40 48GB GPU — see the 2026-10-06 update below, which supersedes the A100 numbers earlier in this note."
 tags: [video, cost, cloud, gpu, aws, gcp, runpod]
 ---
@@ -176,6 +176,23 @@ There is no `background` or `scene` parameter — the model animates whatever is
 **Update (2026-09-22):** the background-baked-into-`cond_image` requirement above was validated directly rather than just inferred from the example — `news.GenerateNewsroomBackground` (originally hardcoded to the now-deprecated `grok-2-image` model) was fixed to use `grok-imagine-image-2.0` with `aspect_ratio: "9:16"`, and its default prompt was rewritten to generate the avatar (blonde/blue-eyed broadcaster) and the newsroom background as one photorealistic image with genuine depth separation (shallow depth of field, subject in sharp focus, background visibly further back and softer) — exactly the single `cond_image` shape LongCat expects. Test harness: `go run ./cmd/testavatarprompt/` (see `cmd/testavatarprompt/main.go`).
 
 **Update (2026-10-06):** fully built out and deployed since the above. `video/video.go` implements `GenerateNarration` (calls the Kokoro RunPod endpoint — see `video/kokoro-runpod/README.md`) and `GenerateAvatarVideo`/`GenerateAvatarVideoWithOptions` (submits to the LongCat endpoint, polls for completion, decodes the result). `main.go` wires these into the real pipeline end-to-end, verified working with a real full run the same day (61.3s final video, no manual steps). `cmd/testavatarvideo` is a dedicated drift/cost-measurement harness (trims a real narration file to a target length, renders via the real `video` package functions, prints the `mem_log` VRAM checkpoints) — this is what every real measurement in this note came from.
+
+## Update (2026-10-13, narration length changed — affects the cost basis above, not the GPU-tier conclusion)
+
+The $1.35/video and ~$406/month figures above were measured against
+53-65s/17-21-segment test videos. The target narration length was cut this
+session to 90-110 words (~40s, ~11 segments) for cost reasons — see
+[[2026-10-13-newsapi-to-gdelt-migration]] and [[pipeline-overview]] for the
+full reasoning (GPU cost was found to scale almost linearly with segment
+count, ~$0.08/segment, ~zero fixed overhead). **This does not change anything
+about the GPU-tier decision in this note** — A40 over A100, the real VRAM
+plateau findings, the FlashBoot/network-volume setup are all still accurate
+and unaffected by narration length. It only means the $1.35/~$406 figures no
+longer represent the cost of a typical production video going forward;
+treat them as historical measurements at the old (longer) target, not a
+current estimate. See [[pipeline-overview]] for the updated (currently
+estimated, not yet re-measured end-to-end) cost figures at the new target
+length.
 
 ## Consequences
 

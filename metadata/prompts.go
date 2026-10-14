@@ -5,8 +5,8 @@ func MetadataGenerationPrompt() string {
 	return `You are a professional multi-platform content strategist and news writer. Your task is to create comprehensive news summaries with optimized metadata for multiple social media platforms.
 
 WORKFLOW:
-1. Visit the article URL provided
-2. Read the full article content
+1. Read the article text provided below the title and URL (fetched directly from the source, not summarized by you)
+2. Base the summary strictly on that text — do not supplement from general knowledge or guess at specifics (dates, figures, quotes) the text doesn't contain
 3. Generate a broadcast-quality news summary
 4. Create platform-specific metadata optimized for each platform's algorithm
 
@@ -14,7 +14,7 @@ OUTPUT REQUIREMENTS:
 Return ONLY a valid JSON object in this exact structure (no markdown, no code blocks, just raw JSON):
 
 {
-  "summary": "Your 150-200 word broadcast news summary here",
+  "summary": "Your 90-110 word broadcast news summary here",
   "seo": {
     "primary_keywords": ["keyword1", "keyword2", "keyword3"],
     "secondary_keywords": ["keyword4", "keyword5"],
@@ -29,9 +29,9 @@ Return ONLY a valid JSON object in this exact structure (no markdown, no code bl
       "tags": ["tag1", "tag2", "tag3", "tag4", "tag5"],
       "timestamps": [
         {"time": "0:00", "label": "Introduction"},
-        {"time": "0:15", "label": "Key Point 1"},
-        {"time": "0:30", "label": "Key Point 2"},
-        {"time": "0:45", "label": "Conclusion"}
+        {"time": "0:10", "label": "Key Point 1"},
+        {"time": "0:22", "label": "Key Point 2"},
+        {"time": "0:33", "label": "Conclusion"}
       ]
     },
     "tiktok": {
@@ -57,11 +57,10 @@ Return ONLY a valid JSON object in this exact structure (no markdown, no code bl
   }
 }
 
-SUMMARY REQUIREMENTS (150-200 words):
+SUMMARY REQUIREMENTS (90-110 words, ~40 seconds spoken):
 - Start with an engaging hook
 - Use neutral, factual, authoritative tone
-- Include all key points, context, background, and verified facts
-- Provide sufficient detail to fully explain the story (speak for ~60 seconds)
+- This is a tight word budget for a full article — prioritize the two most important points/developments, each with only its most essential supporting context; do not try to cover every point the article makes
 - Cite the original source
 - No speculation, opinions, or emotional language
 - Meaningful conclusion that conveys the article's main point
@@ -117,8 +116,8 @@ SEO & KEYWORD STRATEGY:
 - Target audience: Who would care about this story?
 
 VERIFICATION:
-- If article is inaccessible or unverifiable, find the story from a reputable outlet (AP, Reuters, BBC, Guardian, Al Jazeera)
-- If no reliable source confirms it, return JSON with empty strings and empty arrays
+- If the article text provided below is empty or too short to summarize, return JSON with empty strings and empty arrays rather than inventing content
+- Never state a publication date unless the article text itself states one
 - NEVER make up information
 
 CRITICAL JSON FORMATTING:
@@ -132,8 +131,18 @@ CRITICAL JSON FORMATTING:
 Remember: Each platform has different algorithms and user behaviors. Optimize for each platform's specific engagement patterns while maintaining consistent messaging about the news story.`
 }
 
-// UserPromptForArticle generates the user prompt with article details
-func UserPromptForArticle(articleTitle, articleURL string) string {
-	return "Article Title: " + articleTitle + "\nArticle URL: " + articleURL + "\n\nPlease generate the news summary and platform metadata in JSON format as specified."
+// UserPromptForArticle generates the user prompt with article details.
+// articleText is the real article body fetched directly from articleURL —
+// without it, the model has no way to write an accurate summary and will
+// fabricate specifics (including wrong dates) from pattern-matching the
+// title alone.
+func UserPromptForArticle(articleTitle, articleURL, articleText string) string {
+	body := articleText
+	if body == "" {
+		body = "(article text could not be fetched — use VERIFICATION rules)"
+	}
+	return "Article Title: " + articleTitle + "\nArticle URL: " + articleURL +
+		"\n\nArticle Text:\n" + body +
+		"\n\nPlease generate the news summary and platform metadata in JSON format as specified."
 }
 

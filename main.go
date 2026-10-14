@@ -42,7 +42,7 @@ func main() {
 	manifestManager := metadata.NewManifestManager("content_manifest.json")
 	fmt.Println("📋 Initialized content manifest manager")
 
-	// Fetch news articles from NewsAPI
+	// Discover a news article via GDELT BigQuery + Grok relevance scoring
 	fmt.Println("\n🔍 Fetching news articles...")
 	article := news.ParseNewsArticles()
 	fmt.Printf("✅ Found article: %s\n", truncateString(article.ArticleTitle, 60))
@@ -55,14 +55,28 @@ func main() {
 	}
 	fmt.Printf("✅ Generated summary (%d words) and metadata for all platforms\n", len(enrichedContent.Summary)/5)
 
-	// Generate custom newsroom background
-	fmt.Println("\n🎨 Generating custom newsroom background with Grok AI...")
-	backgroundResult, err := news.GenerateNewsroomBackground("")
-	if err != nil {
-		// LongCat animates whatever is in cond_image, so there is no fallback without it
-		log.Fatalf("❌ Error generating avatar image: %v", err)
+	// Reuse a fixed anchor/newsroom image across every video instead of generating
+	// a new one each run ($0.04/video with no quality benefit — a recurring news
+	// anchor keeping the same look is also more realistic than a different face
+	// every episode). Falls back to generating one only if the asset is missing,
+	// e.g. on a fresh clone, and that generated image becomes the fixed asset for
+	// every run after.
+	const anchorImagePath = "backgrounds/anchor_default.jpg"
+	avatarImagePath := anchorImagePath
+	if _, err := os.Stat(anchorImagePath); os.IsNotExist(err) {
+		fmt.Println("\n🎨 No anchor image found — generating one with Grok AI (one-time)...")
+		backgroundResult, err := news.GenerateNewsroomBackground("")
+		if err != nil {
+			// LongCat animates whatever is in cond_image, so there is no fallback without it
+			log.Fatalf("❌ Error generating avatar image: %v", err)
+		}
+		if err := os.Rename(backgroundResult.ImagePath, anchorImagePath); err != nil {
+			log.Fatalf("❌ Error saving anchor image as the fixed asset: %v", err)
+		}
+		fmt.Printf("✅ Anchor image generated and saved as the fixed asset: %s\n", anchorImagePath)
+	} else {
+		fmt.Printf("\n🎨 Reusing fixed anchor image: %s\n", anchorImagePath)
 	}
-	fmt.Printf("✅ Avatar image saved: %s\n", backgroundResult.ImagePath)
 
 	// Generate narration (Kokoro) then animate the avatar image with it (LongCat on RunPod)
 	fmt.Println("\n=== Generating AI Avatar Video ===")
@@ -80,9 +94,10 @@ func main() {
 		log.Fatalf("    ❌ Narration failed: %v", err)
 	}
 
-	// A ~60s video takes ~40 minutes of A100 time plus queue wait
+	// A ~40s video (~11 segments) takes ~43 min of A40 time at the measured
+	// ~3.95 min/segment rate, plus queue wait
 	fmt.Printf("    🎬 Generating avatar video on RunPod (this can take 30+ minutes)...\n")
-	videoResp, err := video.GenerateAvatarVideo(backgroundResult.ImagePath, audioPath, "", finalPath)
+	videoResp, err := video.GenerateAvatarVideo(avatarImagePath, audioPath, "", finalPath)
 	if err != nil {
 		log.Printf("    ❌ Video failed: %v", err)
 		if videoResp != nil && videoResp.Message != "" {

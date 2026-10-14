@@ -2,9 +2,9 @@
 
 ## Overview
 
-This is the system prompt used in `metadata/prompts.go` → `MetadataGenerationPrompt()`. It is passed to Grok-3 as a single API call that generates the news summary and all platform metadata simultaneously.
+This is the system prompt used in `metadata/prompts.go` → `MetadataGenerationPrompt()`. It is passed to `grok-4.7` via x.ai's Responses API (changed from `grok-3` via chat completions this session) as a single call that generates the news summary and all platform metadata simultaneously.
 
-The user prompt is constructed by `UserPromptForArticle(articleTitle, articleURL)` and includes the article title and URL. Grok is expected to fetch and read the article itself.
+The user prompt is constructed by `UserPromptForArticle(articleTitle, articleURL, articleText)` — **note the new third parameter**, a breaking signature change this session. `articleText` is the real article body, fetched directly by `fetchArticleText()` in Go before this prompt is built — see [[metadata-generation]] for why. Grok is **no longer asked to fetch the article itself**; the old prompt's "visit the URL" instruction was removed because the actual API call never had browsing capability, and Grok was observed fabricating details (including a wrong publish year) to compensate.
 
 ---
 
@@ -12,9 +12,9 @@ The user prompt is constructed by `UserPromptForArticle(articleTitle, articleURL
 
 The prompt instructs Grok to act as a "professional multi-platform content strategist and news writer" and to:
 
-1. Visit the article URL
-2. Read the full article content
-3. Generate a broadcast-quality news summary (150–200 words)
+1. Read the article text provided in the user prompt (fetched directly from the source, not by the model)
+2. Base the summary strictly on that text — no supplementing from general knowledge, no guessing at specifics the text doesn't contain
+3. Generate a broadcast-quality news summary (**90-110 words**, down from 150-200)
 4. Create platform-specific metadata for six platforms: YouTube, TikTok, Instagram, Twitter/X, Facebook, and LinkedIn
 
 All of this is returned in a single JSON response — no markdown, no code blocks, raw JSON only.
@@ -25,7 +25,7 @@ All of this is returned in a single JSON response — no markdown, no code block
 
 ```json
 {
-  "summary": "150-200 word broadcast news summary",
+  "summary": "90-110 word broadcast news summary",
   "seo": {
     "primary_keywords": ["keyword1", "keyword2", "keyword3"],
     "secondary_keywords": ["keyword4", "keyword5"],
@@ -40,9 +40,9 @@ All of this is returned in a single JSON response — no markdown, no code block
       "tags": ["tag1", "tag2", "tag3"],
       "timestamps": [
         {"time": "0:00", "label": "Introduction"},
-        {"time": "0:15", "label": "Key Point 1"},
-        {"time": "0:30", "label": "Key Point 2"},
-        {"time": "0:45", "label": "Conclusion"}
+        {"time": "0:10", "label": "Key Point 1"},
+        {"time": "0:22", "label": "Key Point 2"},
+        {"time": "0:33", "label": "Conclusion"}
       ]
     },
     "tiktok": {
@@ -69,11 +69,15 @@ All of this is returned in a single JSON response — no markdown, no code block
 }
 ```
 
+Note the YouTube timestamp example changed from 4 markers over ~45s (`0:00/0:15/0:30/0:45`) to 4 markers over ~33s (`0:00/0:10/0:22/0:33`), matching the shorter target video length.
+
 This maps directly to `metadata.LLMMetadataResponse` in `metadata/types.go`. After parsing, `ConvertToContentItem()` in `news/metadata_generation.go` enriches the struct with platform defaults (privacy status, category IDs, etc.) before writing to the manifest.
 
 ---
 
 ## Platform-Specific Formatting Rules
+
+Unchanged this session.
 
 **YouTube**
 - Title: front-load keywords, 60–70 chars optimal (max 100)
@@ -111,48 +115,60 @@ This maps directly to `metadata.LLMMetadataResponse` in `metadata/types.go`. Aft
 
 ---
 
-## Summary Requirements (from prompt)
+## Summary Requirements (from prompt, updated 2026-10-13)
 
-- 150–200 words
+- **90-110 words** (was 150-200) — ~40 seconds spoken (was ~60)
 - Neutral, factual, authoritative tone (broadcast style)
 - Engaging hook to open
-- All key points, context, background, verified facts
-- Sufficient detail for ~60 seconds of spoken delivery
+- **Prioritize the two most important points/developments**, each with only
+  essential supporting context — explicitly instructed not to try to cover
+  every point the article makes, since the tighter word budget doesn't allow
+  it (this instruction is new; the old prompt had no guidance on what to cut
+  when a long article couldn't fit in 150-200 words either, it just didn't
+  need to cut as aggressively)
 - Cite the original source
 - No speculation, opinions, or emotional language
 - Meaningful conclusion conveying the article's main point
+- **Never state a publication date unless the article text itself states
+  one** — new rule, directly added in response to the hallucinated-date bug
+  (see [[metadata-generation]])
 
 ---
 
-## Fallback / Verification Behavior
+## Fallback / Verification Behavior (changed this session)
 
-If the article URL is inaccessible, Grok is instructed to:
-1. Find the story from a reputable outlet (AP, Reuters, BBC, Guardian, Al Jazeera)
-2. If no reliable source confirms the story, return the full JSON structure with empty strings and empty arrays
+Old behavior: if the article URL was inaccessible, Grok was instructed to
+independently find the story from AP/Reuters/BBC/Guardian/Al Jazeera, and
+only return empty JSON if no outlet confirmed it.
 
-This means callers should validate that `summary` is non-empty before proceeding — which `GenerateEnrichedNewsContent()` already does.
+**New behavior**: there is no "find it elsewhere" fallback anymore, because
+the model is never asked to search — the article text is handed to it
+directly or not at all. If `fetchArticleText()` fails and returns `""`, the
+user prompt says so explicitly ("article text could not be fetched — use
+VERIFICATION rules"), and the system prompt instructs Grok to return empty
+strings/arrays rather than inventing content. Callers should still validate
+that `summary` is non-empty before proceeding, same as before.
 
 ---
 
 ## What Works Well
 
-- Single-call efficiency: one API call returns summary + all six platforms' metadata + SEO info. This is explicitly noted as the "most token-efficient approach" in the code comments.
-- The fallback instruction handles paywalled or broken URLs gracefully without requiring error-path logic in the caller.
-- JSON-only output instruction reduces post-processing friction, though the caller does strip markdown code fences defensively.
-- Platform character limits and hashtag counts are encoded directly in the prompt, keeping output immediately usable without normalization.
-- Timestamp scaffolding (4 fixed markers) works well for short-form news videos where the structure is predictable.
+- Single-call efficiency unchanged: one API call returns summary + all six platforms' metadata + SEO info.
+- JSON-only output instruction reduces post-processing friction; caller still strips markdown fences defensively.
+- Platform character limits and hashtag counts are encoded directly in the prompt.
+- **The self-fetch fix closed a real correctness gap** — verified live, the new prompt + real article text produces summaries with specific, accurate details (named reports, real figures) that a title-only guess could never have produced, and no fabricated dates.
 
 ## What Could Be Improved
 
-- **Temperature 0.7 may introduce variability in structured output.** For JSON generation, 0.3–0.5 tends to produce more consistent formatting. Occasional JSON parse failures in `metadata_generation.go` suggest this is a live issue.
-- **The prompt asks Grok to fetch a URL**, which means output quality is dependent on Grok's web access. If Grok cannot retrieve the page and the fallback search also fails, the caller gets an empty-string result rather than a clear error.
-- **Timestamp times are hardcoded placeholders** (0:00, 0:15, 0:30, 0:45) in the schema example. Grok tends to echo these rather than generate meaningful markers, since it doesn't know the actual video duration at prompt time.
-- **The YouTube description cap** is documented as 1000 chars in the prompt, but the `YouTubeMetadata` type comment says "Max 5000 chars." These are inconsistent; the actual YouTube API allows up to 5000 characters.
-- **No output length hint per-platform.** For Facebook, the prompt says "300–500 words perform well" but the JSON field has no enforced length signal. In practice Grok sometimes under-generates for Facebook.
-- **SEO `sentiment` field** is a free-form string. Constraining it to an enum (positive/negative/neutral) in the prompt is good, but the type is `string` — invalid values won't be caught at parse time.
+- Temperature/consistency notes from the old version still apply — not re-verified this session.
+- **The YouTube description cap** inconsistency (prompt says 1000 chars, `YouTubeMetadata` type comment says 5000) — not addressed this session, still worth fixing.
+- **No output length hint per-platform** for Facebook — unchanged.
+- `fetchArticleText()`'s extraction is a generic text-node walk (see [[metadata-generation]]), not an article-body-specific extractor — could occasionally include boilerplate alongside real article text within its 12,000-char cap. Not observed to cause problems in live testing.
+- The two-key-points instruction hasn't been stress-tested against very dense or very sparse source articles — worth watching in production.
 
 ## Related
 
-- [[metadata-generation]] — Architecture of the metadata generation system
+- [[metadata-generation]] — Architecture of the metadata generation system, including the self-fetch fix
+- [[2026-10-13-newsapi-to-gdelt-migration]] — The real cost comparison behind choosing self-fetch over agentic web search
 - [[grok-xai]] — API integration details
-- [[summary-tuning]] — Related tuning notes for summary quality
+- [[summary-tuning]] — Updated tuning notes for the new word count target

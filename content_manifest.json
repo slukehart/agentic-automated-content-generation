@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "generated_at": "2026-10-06T15:58:42.250345-04:00",
+  "generated_at": "2026-10-13T19:21:19.890934-04:00",
   "items": [
     {
       "id": "news_20251216_141916",
@@ -1714,6 +1714,158 @@
             "#NFL",
             "#Leadership",
             "#SportsBusiness"
+          ]
+        }
+      },
+      "posting_status": {
+        "youtube": {
+          "posted": false
+        },
+        "tiktok": {
+          "posted": false
+        },
+        "instagram": {
+          "posted": false
+        },
+        "twitter": {
+          "posted": false
+        },
+        "facebook": {
+          "posted": false
+        },
+        "linkedin": {
+          "posted": false
+        }
+      },
+      "analytics": {}
+    },
+    {
+      "id": "news_20261013_175637",
+      "created_at": "2026-10-13T19:21:19.87037-04:00",
+      "source": {
+        "url": "https://www.businessinsider.com/rising-bond-yields-ai-debt-financial-stability-treasury-bonds-imf-2026-10",
+        "title": "Surging Bond Yields, AI Debt Issuance Are Systemic Risks, IMF Says",
+        "published_at": "2026-10-13T19:21:19.87037-04:00",
+        "source_name": "businessinsider.com"
+      },
+      "content": {
+        "summary": "The International Monetary Fund has warned that surging bond yields and debt issuance tied to artificial intelligence investments represent significant systemic risks to global financial stability. In its latest assessment, the IMF highlighted how rising yields on government bonds, especially US Treasuries, are increasing borrowing costs and pressuring financial institutions. At the same time, the rapid growth in corporate debt to fund AI development could create vulnerabilities if market conditions shift or returns fall short of expectations. The report points to these factors as potential triggers for broader market stress, urging policymakers to monitor leverage and liquidity risks closely. The analysis comes amid ongoing concerns about higher-for-longer interest rates and the sustainability of AI-driven investment booms. The IMF emphasizes the need for prudent regulation and stress testing to mitigate these threats. This assessment was reported by Business Insider on October 2024.",
+        "word_count": 141,
+        "estimated_duration_seconds": 56
+      },
+      "media": {
+        "audio_path": "audio/news_20261013_175637.wav",
+        "video_path": "news_20261013_175637_final.mp4",
+        "duration_seconds": 65.4,
+        "resolution": "1280x720",
+        "avatar_id": "longcat-video-avatar-1.5"
+      },
+      "seo": {
+        "primary_keywords": [
+          "bond yields",
+          "IMF",
+          "AI debt",
+          "financial stability",
+          "systemic risk"
+        ],
+        "secondary_keywords": [
+          "Treasury bonds",
+          "interest rates",
+          "corporate debt",
+          "artificial intelligence",
+          "market stress"
+        ],
+        "topics": [
+          "Finance",
+          "Economics",
+          "Technology"
+        ],
+        "sentiment": "neutral",
+        "target_audience": [
+          "Investors",
+          "Policymakers",
+          "Financial analysts"
+        ]
+      },
+      "platforms": {
+        "youtube": {
+          "title": "IMF Warns: Surging Bond Yields and AI Debt Pose Systemic Risks",
+          "description": "The IMF identifies rising bond yields and AI-related debt as key threats to financial stability. Learn about the risks to Treasuries, corporate borrowing, and global markets in this analysis. Source: Business Insider.",
+          "tags": [
+            "IMF",
+            "bond yields",
+            "AI debt",
+            "financial stability",
+            "Treasury bonds"
+          ],
+          "category_id": "25",
+          "default_language": "en",
+          "privacy_status": "public",
+          "timestamps": [
+            {
+              "time": "0:00",
+              "label": "Introduction"
+            },
+            {
+              "time": "0:20",
+              "label": "Bond Yield Risks"
+            },
+            {
+              "time": "0:45",
+              "label": "AI Debt Concerns"
+            },
+            {
+              "time": "1:10",
+              "label": "IMF Recommendations"
+            },
+            {
+              "time": "1:30",
+              "label": "Conclusion"
+            }
+          ]
+        },
+        "tiktok": {
+          "caption": "IMF flags bond yields and AI debt as systemic risks. What does this mean for markets? Follow for updates.",
+          "hashtags": [
+            "IMF",
+            "Finance",
+            "AI",
+            "Markets",
+            "Economy"
+          ],
+          "privacy_level": "public",
+          "duet_enabled": true,
+          "stitch_enabled": true
+        },
+        "instagram": {
+          "caption": "🚨 IMF Alert: Rising bond yields + AI debt = systemic risks?\n\nThe fund warns these trends could threaten global financial stability.\n\nFull breakdown in bio link.\n\n#Finance #Markets",
+          "hashtags": [
+            "Finance",
+            "IMF",
+            "AI",
+            "BondYields",
+            "Economy"
+          ],
+          "location": null
+        },
+        "twitter": {
+          "tweet": "IMF warns surging bond yields and AI debt issuance are systemic risks to financial stability. Key details from latest report.",
+          "hashtags": [
+            "IMF",
+            "Markets"
+          ],
+          "reply_settings": "everyone"
+        },
+        "facebook": {
+          "message": "The International Monetary Fund has raised concerns that surging government bond yields and heavy debt issuance for artificial intelligence projects could pose serious risks to the global financial system. The warning comes as interest rates remain elevated and companies pour capital into AI development. Policymakers are urged to watch for signs of stress in liquidity and leverage.",
+          "link_description": "IMF identifies rising bond yields and AI debt as potential threats to financial stability."
+        },
+        "linkedin": {
+          "post_text": "The IMF's latest assessment highlights how elevated bond yields and AI-driven corporate debt could create systemic vulnerabilities. Financial institutions and regulators should prioritize stress testing and prudent leverage management amid these developments.",
+          "hashtags": [
+            "Finance",
+            "RiskManagement",
+            "IMF"
           ]
         }
       },
