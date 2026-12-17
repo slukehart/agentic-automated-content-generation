@@ -1,5 +1,5 @@
 """
-RunPod Serverless handler for LongCat-Video-Avatar-1.5 (ATI2V mode).
+RunPod Serverless handler for LongCat-Video-Avatar-1.6 (ATI2V mode).
 
 Job input:
 {
@@ -8,7 +8,9 @@ Job input:
     "prompt": "<scene-descriptive text>",
     "num_segments": 1,           # optional, default 1
     "ref_img_index": 10,         # optional, script default 10 (0-24 anchors harder)
-    "mask_frame_range": 3        # optional, script default 3
+    "mask_frame_range": 0,       # optional, script default 0
+    "mix_steps": 4,              # optional, script default 4 (0 = OPSD LoRA only, KV cache on)
+    "mix_alpha": 1.0             # optional, script default 1.0
 }
 
 Job output:
@@ -24,9 +26,9 @@ Job output:
 }
 
 Model weights are expected on a RunPod Network Volume mounted at /runpod-volume,
-downloaded once on first cold start and reused across invocations (see
-download_weights_if_missing) rather than baked into the image, since the
-avatar-1.5 checkpoint is tens of GB.
+seeded once by seed_weights.py and reused across invocations (see weights.py)
+rather than baked into the image, since the avatar-1.6 checkpoint is tens of GB.
+The handler only verifies them and returns an error if the volume isn't seeded.
 """
 import base64
 import json
@@ -35,80 +37,19 @@ import subprocess
 import tempfile
 
 import runpod
-from huggingface_hub import snapshot_download
+from weights import AVATAR_DIR, verify
 
-# run_demo_avatar_single_audio_to_video.py loads the tokenizer/text_encoder/vae
-# from a SEPARATE sibling repo (base LongCat-Video, not the Avatar repo) at
-# os.path.join(checkpoint_dir, '..', 'LongCat-Video') -- so BASE_DIR must be
-# the literal sibling directory of AVATAR_DIR on disk.
-WEIGHTS_ROOT = "/runpod-volume/weights"
-AVATAR_DIR = os.path.join(WEIGHTS_ROOT, "LongCat-Video-Avatar-1.5")
-BASE_DIR = os.path.join(WEIGHTS_ROOT, "LongCat-Video")
-CHECKPOINT_DIR = AVATAR_DIR  # kept for the rest of the file / job payload use
+CHECKPOINT_DIR = AVATAR_DIR
 REPO_DIR = "/app/LongCat-Video"
-
-
-def _download_if_missing(repo_id, local_dir, allow_patterns):
-    marker = os.path.join(local_dir, ".download_complete")
-    if os.path.exists(marker):
-        return
-    os.makedirs(local_dir, exist_ok=True)
-    snapshot_download(
-        repo_id=repo_id,
-        local_dir=local_dir,
-        token=os.environ.get("HF_TOKEN"),
-        allow_patterns=allow_patterns,
-    )
-    # Marker written only after a full successful download -- a directory
-    # with files but no marker means a prior attempt was interrupted
-    # (e.g. disk quota exceeded) and must be treated as incomplete.
-    with open(marker, "w") as f:
-        f.write("ok")
-
-
-def download_weights_if_missing():
-    # Avatar repo is ~75GB total because it bundles full-precision AND int8
-    # base models, plus Whisper in four redundant formats (safetensors/
-    # pytorch.bin/flax/fp32-split). We run --use_int8 + --use_distill, so only
-    # pull the int8 weights, DMD LoRA, Whisper's plain safetensors, and the
-    # vocal separator ONNX model -- ~22GB.
-    _download_if_missing(
-        "meituan-longcat/LongCat-Video-Avatar-1.5",
-        AVATAR_DIR,
-        allow_patterns=[
-            "base_model_int8/*",
-            "lora/*",
-            "whisper-large-v3/config.json",
-            "whisper-large-v3/model.safetensors",
-            "whisper-large-v3/preprocessor_config.json",
-            "whisper-large-v3/generation_config.json",
-            "whisper-large-v3/tokenizer_config.json",
-            "whisper-large-v3/tokenizer.json",
-            "whisper-large-v3/vocab.json",
-            "whisper-large-v3/merges.txt",
-            "whisper-large-v3/normalizer.json",
-            "whisper-large-v3/added_tokens.json",
-            "whisper-large-v3/special_tokens_map.json",
-            "vocal_separator/*",
-            "config.json",
-            "model_index.json",
-            "scheduler/*",
-        ],
-    )
-    # Base repo -- only the three subfolders the avatar script actually loads
-    # from it (tokenizer/text_encoder/vae); the full repo is much larger.
-    # ~23GB, dominated by the UMT5-XXL text encoder.
-    _download_if_missing(
-        "meituan-longcat/LongCat-Video",
-        BASE_DIR,
-        allow_patterns=["tokenizer/*", "text_encoder/*", "vae/*"],
-    )
 
 
 def handler(job):
     job_input = job["input"]
 
-    download_weights_if_missing()
+    try:
+        verify()
+    except RuntimeError as e:
+        return {"error": str(e)}
 
     with tempfile.TemporaryDirectory() as tmp:
         image_path = os.path.join(tmp, "cond_image.png")
@@ -133,8 +74,8 @@ def handler(job):
             )
 
         # run_demo_avatar_single_lowmem.py (vendored community PR #115) instead
-        # of the official demo script -- sequential offload fits Avatar-1.5 on
-        # a single 24GB GPU; the official script's all-at-once loading OOMs.
+        # of the official demo script -- sequential offload fits Avatar-1.x on
+        # a single GPU; the official script's all-at-once loading OOMs.
         # Hardcoded to avatar-v1.5 + 8-step distill internally, so no
         # --use_int8/--use_distill/--model_type/--context_parallel_size flags.
         # Still needs torchrun's env vars for its dist.init_process_group call.
@@ -162,13 +103,18 @@ def handler(job):
         ]
 
         # Optional drift-tuning args, forwarded only when the job sets them so
-        # the script's own defaults (10 and 3) apply otherwise. "applied" is
-        # echoed in the response so the caller can confirm what was used.
+        # the script's own defaults apply otherwise. "applied" is echoed in
+        # the response so the caller can confirm what was used.
         applied = {"num_segments": num_segments}
-        for key in ("ref_img_index", "mask_frame_range"):
+        for key, cast in (
+            ("ref_img_index", int),
+            ("mask_frame_range", int),
+            ("mix_steps", int),
+            ("mix_alpha", float),
+        ):
             value = job_input.get(key)
             if value is not None:
-                applied[key] = int(value)
+                applied[key] = cast(value)
                 cmd.append(f"--{key}={applied[key]}")
         print(f"[handler] inference args: {applied}", flush=True)
 
@@ -189,18 +135,15 @@ def handler(job):
         if result.returncode != 0:
             return {"error": f"inference failed: {result.stderr[-4000:]}", "mem_log": mem_log}
 
-        # Multi-segment runs produce final_video.mp4 (concatenated, with
-        # audio) alongside the individual segment_NNN.mp4 files -- prefer it.
-        mp4_files = [f for f in os.listdir(output_dir) if f.endswith(".mp4")]
-        if not mp4_files:
-            return {"error": "no output video produced", "stdout": result.stdout[-2000:]}
-
-        if "final_video.mp4" in mp4_files:
-            chosen = "final_video.mp4"
-        else:
-            chosen = mp4_files[0]
-
+        # Other mp4s here are intermediates (video-only or wrong audio); never return them.
+        chosen = "final_video.mp4"
         video_path = os.path.join(output_dir, chosen)
+        if not os.path.isfile(video_path) or os.path.getsize(video_path) == 0:
+            return {
+                "error": "no final_video.mp4 produced (mux step failed?)",
+                "stdout": result.stdout[-2000:],
+                "mem_log": mem_log,
+            }
         with open(video_path, "rb") as f:
             video_b64 = base64.b64encode(f.read()).decode("utf-8")
 

@@ -1,6 +1,7 @@
 """
-Low-memory Avatar 1.5 inference script for single-GPU (24GB VRAM, 32GB RAM).
+Low-memory Avatar 1.6 inference script for a single 48GB GPU (A40).
 Uses sequential model loading/offloading to avoid OOM.
+Adapted from community PR #115 on meituan-longcat/LongCat-Video.
 """
 import os
 import subprocess
@@ -60,6 +61,11 @@ def log_mem(stage):
         f"peak_allocated={peak_allocated:.2f}GB peak_reserved={peak_reserved:.2f}GB",
         flush=True,
     )
+
+
+def run_ffmpeg(args):
+    """Run ffmpeg; raise on failure."""
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *args], check=True)
 
 
 def generate_random_uid():
@@ -194,9 +200,10 @@ def generate(args):
 
     # Compute audio embedding
     generate_duration = num_frames / save_fps + (num_segments - 1) * (num_frames - num_cond_frames) / save_fps
+    audio_process_duration = generate_duration + 1.0
     speech_array, sr = librosa.load(temp_vocal_path, sr=16000)
     source_duration = len(speech_array) / sr
-    added_sample_nums = math.ceil((generate_duration - source_duration) * sr)
+    added_sample_nums = math.ceil((audio_process_duration - source_duration) * sr)
     if added_sample_nums > 0:
         speech_array = np.append(speech_array, [0.0] * added_sample_nums)
 
@@ -207,7 +214,10 @@ def generate(args):
         audio_encoder=audio_encoder, audio_feature_extractor=audio_feature_extractor,
         model_type="avatar-v1.5",
     )
-    full_audio_emb = temp_pipe.get_audio_embedding(speech_array, fps=save_fps * audio_stride, device=device, sample_rate=sr, model_type="avatar-v1.5")
+    full_audio_emb = temp_pipe.get_audio_embedding(
+        speech_array, fps=save_fps * audio_stride, device=device, sample_rate=sr,
+        model_type="avatar-v1.5", use_loudness_norm=False,
+    )
 
     if torch.isnan(full_audio_emb).any():
         raise ValueError("Broken audio embedding with NaN values")
@@ -311,11 +321,27 @@ def generate(args):
         model_type="avatar-v1.5",
     )
 
-    # Load distillation LoRA
-    distill_lora_path = os.path.join(checkpoint_dir, 'lora', 'dmd_lora.safetensors')
-    if os.path.exists(distill_lora_path):
-        pipe.dit.load_lora(distill_lora_path, "dmd", multiplier=1.0, lora_network_dim=128, lora_network_alpha=64)
-        pipe.dit.enable_loras(["dmd"])
+    # A missing LoRA must fail; skipping it silently produces a bad video.
+    dmd_lora_path = os.path.join(checkpoint_dir, 'loraA', 'lora.safetensors')    # DMD
+    opsd_lora_path = os.path.join(checkpoint_dir, 'loraB', 'lora.safetensors')   # OPSD
+    required_loras = [opsd_lora_path] + ([dmd_lora_path] if args.mix_steps > 0 else [])
+    missing_loras = [p for p in required_loras if not os.path.isfile(p)]
+    if missing_loras:
+        raise FileNotFoundError(f"Distillation LoRA not found: {missing_loras}")
+
+    if args.mix_steps > 0:
+        print(f"[LORA] mixing DMD={dmd_lora_path} OPSD={opsd_lora_path} "
+              f"mix_steps={args.mix_steps} mix_alpha={args.mix_alpha}", flush=True)
+        pipe.dit.load_lora(dmd_lora_path, "dmd", multiplier=1.0, lora_network_dim=128, lora_network_alpha=64)
+        pipe.dit.load_lora(opsd_lora_path, "opsd", multiplier=1.0, lora_network_dim=128, lora_network_alpha=64)
+        pipe.dit.enable_lora_mix("dmd", "opsd", args.mix_alpha, args.mix_steps)
+    else:
+        # Static merge needs nn.Linear, not QuantizedLinear, so load dynamically.
+        print(f"[LORA] OPSD only {opsd_lora_path} multiplier={args.lora_multiplier}", flush=True)
+        pipe.dit.load_lora(opsd_lora_path, "opsd", multiplier=args.lora_multiplier, lora_network_dim=128, lora_network_alpha=64)
+        pipe.dit.enable_loras(["opsd"])
+    # Cached K/V is only valid while the LoRA state is constant across steps.
+    use_kv_cache = args.mix_steps == 0
 
     # Move everything to GPU (including LoRA weights)
     pipe.to(device)
@@ -478,7 +504,7 @@ def generate(args):
                 audio_guidance_scale=audio_guidance_scale,
                 generator=generator,
                 output_type='both',
-                use_kv_cache=True,
+                use_kv_cache=use_kv_cache,
                 offload_kv_cache=False,
                 enhance_hf=False,
                 audio_emb=audio_emb,
@@ -531,17 +557,10 @@ def generate(args):
             final_video = os.path.join(output_dir, "final_video.mp4")
             noaudio_path = os.path.join(output_dir, "final_noaudio.mp4")
 
-            # save_video_ffmpeg() (torch_utils.py) deletes its own
-            # "-cropvideo.mp4" intermediate before returning, so the
-            # os.path.exists(raw_file) check above never finds it and this
-            # concat always falls through to the WITH-AUDIO segment_NNN.mp4
-            # files. Each of those has its audio cropped from t=0 of the
-            # FULL raw_speech_path every time (never offset per segment), so
-            # concatenating multiple segments stacks repeated copies of the
-            # same early audio slice back-to-back. -an strips whatever audio
-            # is actually present so this concat output is genuinely
-            # video-only, regardless of which segment files fed it.
-            os.system(f"ffmpeg -y -f concat -safe 0 -i {concat_list} -an -c:v copy {noaudio_path} 2>/dev/null")
+            # Each segment mp4 carries audio cropped from t=0, so strip it (-an)
+            # and mux the full narration once at the end.
+            run_ffmpeg(["-f", "concat", "-safe", "0", "-i", concat_list,
+                        "-an", "-c:v", "copy", noaudio_path])
 
             # Read the concatenated video's real duration via ffprobe (rather
             # than trusting -shortest, which is unreliable against a
@@ -553,7 +572,7 @@ def generate(args):
                     "-of", "default=noprint_wrappers=1:nokey=1",
                     noaudio_path,
                 ],
-                capture_output=True, text=True,
+                capture_output=True, text=True, check=True,
             )
             video_duration = float(probe.stdout.strip())
             # Explicit -map guards against ffmpeg's default stream selection
@@ -561,12 +580,18 @@ def generate(args):
             # intended raw_speech_path audio, in case -an above is ever
             # bypassed (e.g. a future upstream change makes the cropvideo
             # file available again with an unexpected audio stream).
-            os.system(
-                f"ffmpeg -y -i {noaudio_path} -i {raw_speech_path} "
-                f"-map 0:v:0 -map 1:a:0 "
-                f"-c:v copy -c:a aac -t {video_duration:.3f} {final_video} 2>/dev/null"
-            )
+            # crf 23: upstream's crf 16 segments roughly double the file size.
+            run_ffmpeg(["-i", noaudio_path, "-i", raw_speech_path,
+                        "-map", "0:v:0", "-map", "1:a:0",
+                        "-c:v", "libx264", "-crf", "23", "-preset", "medium",
+                        "-pix_fmt", "yuv420p",
+                        "-c:a", "aac", "-t", f"{video_duration:.3f}", final_video])
             print(f"  Final video: {final_video}")
+    elif cp_rank == 0:
+        seg1 = os.path.join(output_dir, "segment_001.mp4")
+        run_ffmpeg(["-i", seg1, "-c:v", "libx264", "-crf", "23", "-preset", "medium",
+                    "-pix_fmt", "yuv420p", "-c:a", "copy",
+                    os.path.join(output_dir, "final_video.mp4")])
 
     log_mem("final (overall peak for this run)")
     print("[DONE] Generation complete!")
@@ -579,11 +604,27 @@ if __name__ == "__main__":
     parser.add_argument('--resolution', type=str, default='480p', choices=['480p', '720p'])
     parser.add_argument('--num_segments', type=int, default=1)
     parser.add_argument('--ref_img_index', type=int, default=10)
-    parser.add_argument('--mask_frame_range', type=int, default=3)
+    parser.add_argument('--mask_frame_range', type=int, default=0)
+    parser.add_argument('--mix_steps', type=int, default=4,
+                        help='Leading denoising steps (of 8) using mix_alpha*DMD + (1-mix_alpha)*OPSD, '
+                             'rest OPSD only; also turns the KV cache off. 0 = OPSD LoRA only at '
+                             '--lora_multiplier with KV cache on (faster, not validated upstream).')
+    parser.add_argument('--mix_alpha', type=float, default=1.0,
+                        help='DMD weight during the mixed steps (1.0 = DMD only, then OPSD only).')
+    parser.add_argument('--lora_multiplier', type=float, default=0.8,
+                        help='OPSD LoRA multiplier when --mix_steps=0 (upstream merge default).')
     parser.add_argument('--stage_1', type=str, default='ai2v', choices=['ai2v', 'at2v'])
-    parser.add_argument('--checkpoint_dir', type=str, default='./weights/LongCat-Video-Avatar-1.5')
+    parser.add_argument('--checkpoint_dir', type=str, default='./weights/LongCat-Video-Avatar-1.6')
     parser.add_argument('--use_torchao', action='store_true', help='Use torchao optimized quantization + torch.compile')
     parser.add_argument('--use_fp8', action='store_true', help='Use FP8 weight-only instead of INT8 (requires compute capability 8.9+)')
     parser.add_argument('--num_steps_override', type=int, default=0, help='Override num_inference_steps for testing')
     args = parser.parse_args()
+    if args.use_torchao:
+        # torchao replaces the QuantizedLinear modules the LoRAs patch.
+        parser.error("--use_torchao is not supported with the distillation LoRAs "
+                     "(it replaces the modules they patch)")
+    if not 0 <= args.mix_steps <= 8:
+        parser.error("--mix_steps must be in [0, 8]")
+    if not 0.0 <= args.mix_alpha <= 1.0:
+        parser.error("--mix_alpha must be in [0, 1]")
     generate(args)

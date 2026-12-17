@@ -11,7 +11,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # CPU-only torch wheel -- the default PyPI wheel bundles CUDA binaries we
 # don't need on a CPU-only endpoint and would otherwise bloat the image.
-RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
+# Pinned: torch 2.16 drops torch.jit.script, which breaks spacy's curated_transformers.
+RUN pip install --no-cache-dir torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
 
 COPY requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
