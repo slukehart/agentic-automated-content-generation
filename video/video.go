@@ -1,5 +1,5 @@
 // Package video generates the avatar news video by submitting jobs to two
-// RunPod Serverless endpoints: LongCat-Video-Avatar-1.5 for the avatar video
+// RunPod Serverless endpoints: LongCat-Video-Avatar-1.6 for the avatar video
 // (see video/longcat-runpod) and Kokoro-82M for narration TTS (see
 // video/kokoro-runpod).
 package video
@@ -21,7 +21,7 @@ import (
 
 const (
 	// DefaultAvatarID identifies the avatar pipeline recorded in the manifest.
-	DefaultAvatarID = "longcat-video-avatar-1.5"
+	DefaultAvatarID = "longcat-video-avatar-1.6"
 
 	// DefaultPrompt is the scene description passed to LongCat alongside the image.
 	DefaultPrompt = "A professional news anchor sits at a newsroom desk, speaking directly to camera " +
@@ -35,7 +35,7 @@ const (
 	nextSegmentSeconds  = 80.0 / 25
 
 	pollInterval = 15 * time.Second
-	// A100 queue waits (12-26min) plus ~42min of compute for a 60s video.
+	// A40, Avatar 1.5: ~82 min for a 21-segment video. 1.6 is unmeasured and likely slower.
 	jobTimeout = 2 * time.Hour
 	// Kokoro runs on CPU with weights baked into the image (no cold-start
 	// download), so this only needs to cover worker spin-up plus synthesis
@@ -58,7 +58,10 @@ type VideoResponse struct {
 type Options struct {
 	Prompt         string
 	RefImgIndex    *int // lower anchors harder to the reference; script default 10
-	MaskFrameRange *int // larger reduces repeated motion; script default 3
+	MaskFrameRange *int // larger reduces repeated motion; script default 0 (was 3 on Avatar 1.5)
+	// MixSteps 0 runs the OPSD LoRA alone with the KV cache on; >0 mixes DMD/OPSD and disables it.
+	MixSteps *int
+	MixAlpha *float64 // DMD weight during the mixed steps; script default 1.0
 }
 
 // GenerateNarration synthesizes text to a WAV file by submitting a job to the
@@ -135,6 +138,12 @@ func GenerateAvatarVideoWithOptions(imagePath, audioPath, outputPath string, opt
 	}
 	if opts.MaskFrameRange != nil {
 		input["mask_frame_range"] = *opts.MaskFrameRange
+	}
+	if opts.MixSteps != nil {
+		input["mix_steps"] = *opts.MixSteps
+	}
+	if opts.MixAlpha != nil {
+		input["mix_alpha"] = *opts.MixAlpha
 	}
 	jobID, output, err := submitAndAwaitJob(ctx, apiKey, endpointID, input)
 	resp := &VideoResponse{Status: "error", Duration: duration, JobID: jobID}

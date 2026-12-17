@@ -1,26 +1,39 @@
-# LongCat-Video-Avatar-1.5 — RunPod Serverless worker
+# LongCat-Video-Avatar-1.6 — RunPod Serverless worker
 
-RunPod Serverless endpoint running LongCat-Video-Avatar-1.5 (ATI2V mode): takes an
+RunPod Serverless endpoint running LongCat-Video-Avatar (ATI2V mode): takes an
 avatar still image (background already composited in) + a narration WAV, returns
-an MP4 of the avatar speaking. **Deployed and verified working end-to-end** at
-production video lengths (tested up to 17 segments / ~53s of narration).
+an MP4 of the avatar speaking.
 
-## Current deployment
+**Status (as of 2026-12-16): the code in this directory targets Avatar 1.6, but
+that has not been built, deployed or run.** Avatar 1.5 was deployed and verified
+end-to-end at production lengths (up to 17-21 segments / ~53-65s of narration);
+every measurement below was taken on 1.5. See "Upgrading from 1.5 to 1.6" for
+what changed and what is still unmeasured.
+
+## Current deployment (live state, checked 2026-12-16)
 
 - **Endpoint**: `3cgmaiymghmthr`, image `slukehart/longcat-avatar-runpod:v14`
+  (an Avatar **1.5** build -- 1.6 needs a new image)
 - **GPU**: A40 (48GB, `AMPERE_48` pool) — switched from an A100 80GB after real
   VRAM measurement showed peak usage plateaus around ~33GB regardless of video
   length, comfortably fitting a 48GB card at roughly half the A100's hourly rate
-- **Network volume**: `bk8ztcbroi`, 70GB, `HIGH_PERFORMANCE` tier, `CA-MTL-1` —
-  the A40 pool only has capacity in `CA-MTL-1`, which doesn't support `STANDARD`
-  volumes, hence the tier change from the original A100 setup's volume
+- **Network volume**: **none.** The old volume (`bk8ztcbroi`, 70GB,
+  `HIGH_PERFORMANCE`, `CA-MTL-1`) was deleted for being unused, and the endpoint
+  has no volume attached. The handler cannot run without one: it needs ~47GB
+  of weights and the container disk is 20GB. A replacement has
+  to be in `CA-MTL-1` (the only data center with A40 capacity, and it only
+  supports `HIGH_PERFORMANCE`, $0.14/GB-month), sized for 1.6 plus the base repo
+  (~47GB; ~70GB if 1.5 is kept for rollback), and attached to the endpoint.
 - **FlashBoot**: enabled (cold-start acceleration)
-- **Workers**: `min: 0, max: 1` (scale-to-zero; no idle GPU cost)
+- **Workers**: `min: 0, max: 0` — RunPod zeroes max workers on endpoints idle for
+  7 days; raise to `max: 1` after attaching a volume. (The Kokoro endpoint is
+  also at `max: 0`.)
 
 ## What's here
 
-- `handler.py` — RunPod handler: takes `cond_image` + `cond_audio` (base64) +
-  `prompt` + optional `num_segments`/`ref_img_index`/`mask_frame_range`, runs
+- `handler.py` — RunPod handler (verifies seeded weights, never downloads; see `weights.py` and `seed_weights.py`): takes `cond_image` + `cond_audio` (base64) +
+  `prompt` + optional `num_segments`/`ref_img_index`/`mask_frame_range`/
+  `mix_steps`/`mix_alpha`, runs
   `run_demo_avatar_single_lowmem.py`, returns the MP4 as base64 plus `applied`
   (the inference args actually used) and `mem_log` (VRAM checkpoints, see below).
 - `run_demo_avatar_single_lowmem.py` — vendored from community PR #115 on
@@ -43,12 +56,23 @@ production video lengths (tested up to 17 segments / ~53s of narration).
 ## Model weights: on a network volume, not baked into the image
 
 The avatar checkpoint + the sibling `LongCat-Video` base repo (tokenizer/text
-encoder/VAE) together are ~45GB after filtering out redundant upstream formats
-via `allow_patterns` (the untouched repos total ~75GB + ~rest, dominated by
-duplicate Whisper formats and an unused full-precision DiT). `handler.py`
-downloads both into `/runpod-volume/weights/...` on first cold start, gated by
-a `.download_complete` marker file so a partial/interrupted download is
-correctly treated as incomplete and retried, not silently accepted.
+encoder/VAE) together are ~47GB after filtering out redundant upstream formats
+via `allow_patterns` (the untouched repos total ~78GB + the base repo,
+dominated by duplicate Whisper formats and an unused full-precision DiT).
+`seed_weights.py` downloads both into `$WEIGHTS_ROOT` (default
+`/runpod-volume/weights`) once, from a short-lived pod with the volume attached
+(`WEIGHTS_ROOT=/workspace/weights python3 seed_weights.py`). The handler never
+downloads: it only calls `weights.verify()` and returns an error ("weights not
+seeded ...") if the volume is empty or was seeded for a different revision, so
+no job pays for a download or races another worker writing the volume.
+
+All download logic lives in `weights.py`: both repos are pinned to HF commits
+(`AVATAR_REVISION`, `BASE_REVISION`), the `.download_complete` marker stores the
+revision and is written only after every required file and every shard listed in
+the weight indexes exists, so an interrupted download or a filter pattern that
+matches nothing (1.5's `lora/*` matches nothing in 1.6) fails loudly. To move to
+a new revision, bump it in `weights.py`, use a new `AVATAR_DIR` name, and
+re-seed.
 
 **The network volume's data center must have both GPU-pool capacity and
 volume-tier support for whichever GPU you point this at** — this has bitten us
@@ -58,7 +82,7 @@ but not `STANDARD`. Check both constraints before changing GPU pools, via the
 RunPod MCP's `list-gpu-types` (data centers per GPU) and `list-data-centers`
 (volume tiers per data center).
 
-## Real, measured VRAM requirements (resolved — this used to be a guess)
+## Real, measured VRAM requirements (measured on Avatar 1.5, not yet on 1.6)
 
 `log_mem()` checkpoints in `run_demo_avatar_single_lowmem.py` report
 `torch.cuda.memory_allocated()`/`memory_reserved()` (current and peak) at every
@@ -97,9 +121,10 @@ Key findings:
 
 ## Known, fixed bug: multi-segment audio repeat
 
-The vendored PR script's `save_video_ffmpeg()` helper deletes its own
-video-only `-cropvideo.mp4` intermediate before returning. Our own concat-list
-logic checked for that file's existence and silently fell back to the
+The vendored PR script's `save_video_ffmpeg()` helper (the 1.5-era version)
+made and then deleted its own video-only `-cropvideo.mp4` intermediate before
+returning; the version pinned for 1.6 never creates one at all. Either way, our
+own concat-list logic checked for that file's existence and silently fell back to the
 **with-audio** `segment_NNN.mp4` files when it was always missing — and each of
 those has its audio cropped from **t=0 of the full source audio, every single
 segment**, never offset. Concatenating multiple segments stacked repeated
@@ -113,7 +138,7 @@ selection ever picking up a stray audio track. Verified fixed via
 envelope-correlation analysis on a real job (0.9999 correlation against the
 true source audio, no loop).
 
-## Real, measured costs
+## Real, measured costs (Avatar 1.5, KV cache on)
 
 | GPU | Rate | Real 53s/17-segment video |
 |---|---|---|
@@ -127,12 +152,70 @@ capacity. See [[2026-09-22-video-hosting-cloud-comparison]] for the full cost
 history, the alternative-model research that was ruled out, and the GPU-tier
 decision trail.
 
+## Upgrading from 1.5 to 1.6
+
+What changed upstream (checked against the HF repos and LongCat-Video
+`58eb336e`, 2026-11-15):
+
+- **Weights**: the DiT (`base_model`, `base_model_int8`) is new. Whisper,
+  `vocal_separator/` and `scheduler/` are byte-identical to 1.5. The int8 shard
+  layout and configs are unchanged, so the custom streaming loader still works.
+- **LoRAs**: `lora/dmd_lora.safetensors` is gone; there are now
+  `loraA/lora.safetensors` (DMD) and `loraB/lora.safetensors` (OPSD).
+- **Code**: needs the newer LongCat-Video commit (Dockerfile
+  `LONGCAT_VIDEO_SHA`). Upstream's non-mixing LoRA path (`merge_lora`) requires
+  `nn.Linear` and cannot be used with our int8 `QuantizedLinear` layers, so the
+  vendored script loads both LoRAs dynamically and mixes them
+  (`enable_lora_mix`). Upstream turns the KV cache off whenever it mixes.
+- **Not applicable on an A40**: `--use_fp8` (needs Ada/Hopper, and can't be
+  combined with int8), FlashAttention 3 (Hopper only), and
+  `--compile_dit/--compile_vae` (would recompile on every scale-to-zero cold
+  start).
+
+What the vendored script does now (`mix_steps` / `mix_alpha` job args):
+
+| Mode | Args | LoRA | KV cache | Status |
+|---|---|---|---|---|
+| (a) upstream README examples | `mix_steps=4, mix_alpha=1.0` | DMD for steps 0-3, OPSD for 4-7 | off | intended 1.6 quality |
+| (b) cheaper | `mix_steps=0` (`--lora_multiplier` 0.8) | OPSD only | on | faster; **not validated by upstream** |
+
+(4/1.0 is what upstream's README example commands pass; upstream's own argparse
+defaults are 3 / 0.5. The README also says 4/1.0 "disables mixing", but the code
+does the opposite -- any `mix_steps > 0` mixes. We follow the code.)
+
+The final mux and the handler are strict: every ffmpeg step is checked and the
+handler returns only `final_video.mp4`, so a failed mux surfaces as a job error
+instead of a wrong or video-only mp4. `--use_torchao` is rejected because it
+would silently drop the LoRAs.
+
+**Still unmeasured -- each needs a paid A40 run:**
+
+- Peak VRAM with two LoRAs resident and no KV cache (1.5 baseline: 31.4GB
+  allocated / 33.1GB reserved of 48GB).
+- Minutes and dollars per production-length video for modes (a) and (b)
+  (1.5 baseline: ~3.9 min/segment; the Go client's `jobTimeout` is 2h).
+- Whether 1.6 actually looks better on our avatar and image, and the right
+  `ref_img_index` / `mask_frame_range` (upstream's 1.6 default for
+  `mask_frame_range` is 0; our 1.5 tuning used 3).
+- The final mux re-encodes at crf 23 because upstream's new
+  `save_video_ffmpeg` writes crf 16, which roughly doubled file size in a local
+  test (4.0MB -> 7.6MB+ for 55s). RunPod documents input payload limits
+  (`/run` 10MB, `/runsync` 20MB) but no result-size limit we could find, so
+  keep the returned video small.
+
 ## Deploy / redeploy steps
 
-1. Build and push (must target `linux/amd64` from Apple Silicon):
+0. **Create and attach a network volume, then seed it** (see "Current
+   deployment" and "Model weights"). Without seeded weights every job returns
+   "weights not seeded".
+
+1. Build locally as `content-gen` (must target `linux/amd64` from Apple Silicon;
+   `--load` puts the image in the local Docker daemon):
    ```
-   docker buildx build --platform linux/amd64 -t <your-registry>/longcat-avatar-runpod:<new-tag> --push .
+   docker buildx build --platform linux/amd64 -t content-gen --load .
    ```
+   To deploy, retag and push: `docker tag content-gen <your-registry>/content-gen:<new-tag>`
+   then `docker push <your-registry>/content-gen:<new-tag>`.
 2. Update the endpoint's image (`update-endpoint`), then **cycle workers** to
    clear any stale worker still running the old image — a known RunPod
    quirk where old workers can keep accepting jobs after an image update:

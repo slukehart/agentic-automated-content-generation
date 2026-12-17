@@ -1,0 +1,54 @@
+name: content-gen
+
+x-local-api-healthcheck: &local-api-healthcheck
+  test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/docs')"]
+  interval: 10s
+  timeout: 5s
+  retries: 30
+  start_period: 30s
+
+services:
+  kokoro:
+    build: ./video/kokoro-runpod
+    image: content-gen-kokoro
+    container_name: content-gen-kokoro
+    command: ["python3", "-u", "handler.py", "--rp_serve_api", "--rp_api_host", "0.0.0.0"]
+    ports:
+      - "8010:8000"
+    healthcheck: *local-api-healthcheck
+
+  avatar:
+    build: ./video/longcat-runpod
+    image: content-gen
+    container_name: content-gen-avatar
+    platform: linux/amd64
+    profiles: ["gpu"]
+    command: ["python3", "-u", "handler.py", "--rp_serve_api", "--rp_api_host", "0.0.0.0"]
+    ports:
+      - "8011:8000"
+    environment:
+      HF_TOKEN: ${HF_TOKEN:-}
+    volumes:
+      - weights:/runpod-volume/weights
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    healthcheck: *local-api-healthcheck
+
+  seed-weights:
+    image: content-gen
+    container_name: content-gen-seed-weights
+    platform: linux/amd64
+    profiles: ["seed"]
+    command: ["python3", "seed_weights.py"]
+    environment:
+      HF_TOKEN: ${HF_TOKEN:-}
+    volumes:
+      - weights:/runpod-volume/weights
+
+volumes:
+  weights:

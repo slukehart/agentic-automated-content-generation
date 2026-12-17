@@ -24,6 +24,8 @@ func main() {
 	label := flag.String("label", "test", "name for the output file in output/")
 	refImgIndex := flag.Int("ref-img-index", -1, "LongCat ref_img_index, -1 keeps the default")
 	maskFrameRange := flag.Int("mask-frame-range", -1, "LongCat mask_frame_range, -1 keeps the default")
+	mixSteps := flag.Int("mix-steps", -1, "Avatar 1.6 LoRA mix steps (0-8; 0 = OPSD only + KV cache on), -1 keeps the default (4)")
+	mixAlpha := flag.Float64("mix-alpha", -1, "Avatar 1.6 DMD weight during mixed steps (0-1), -1 keeps the default (1.0)")
 	flag.Parse()
 
 	if err := godotenv.Load(); err != nil && !os.IsNotExist(err) {
@@ -46,6 +48,12 @@ func main() {
 	}
 	if *maskFrameRange >= 0 {
 		opts.MaskFrameRange = maskFrameRange
+	}
+	if *mixSteps >= 0 {
+		opts.MixSteps = mixSteps
+	}
+	if *mixAlpha >= 0 {
+		opts.MixAlpha = mixAlpha
 	}
 
 	out := filepath.Join("output", fmt.Sprintf("test_%s.mp4", *label))

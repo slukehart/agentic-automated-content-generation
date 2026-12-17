@@ -12,7 +12,10 @@ that no GPU is needed, unlike the LongCat avatar step.
 - **Endpoint**: `quzv9vacemmp6n`, image `slukehart/kokoro-runpod:v1`
 - **CPU**: `cpu3c` (Compute-Optimized), 2 vCPU / 4GB RAM, $0.036/vCPU-hr
   serverless (~$0.072/hr while active)
-- **Workers**: `min: 0, max: 1` (scale-to-zero)
+- **Workers**: `min: 0, max: 0` as of 2026-12-16 -- RunPod zeroes max workers
+  on endpoints idle for 7 days, so narration is currently down; set `max: 1`
+  (scale-to-zero) to bring it back. Nothing else needs to change: no volume,
+  weights are baked into the image.
 - No network volume — weights are baked into the image
 - Real measured execution time: ~4s for a single sentence (excluding cold
   start, which only happens once per worker and added ~61s on the very first

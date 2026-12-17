@@ -34,8 +34,8 @@ func main() {
 	}
 
 	// Verify critical API keys are set
-	if os.Getenv("RUNPOD_API_KEY") == "" || os.Getenv("RUNPOD_ENDPOINT_ID") == "" {
-		log.Fatal("❌ RUNPOD_API_KEY and RUNPOD_ENDPOINT_ID must be set. Please add them to your .env file or export them.")
+	if os.Getenv("RUNPOD_API_KEY") == "" || os.Getenv("RUNPOD_ENDPOINT_ID") == "" || os.Getenv("RUNPOD_KOKORO_ENDPOINT_ID") == "" {
+		log.Fatal("❌ RUNPOD_API_KEY, RUNPOD_ENDPOINT_ID and RUNPOD_KOKORO_ENDPOINT_ID must be set. Please add them to your .env file or export them.")
 	}
 
 	// Initialize manifest manager

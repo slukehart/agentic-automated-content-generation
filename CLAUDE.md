@@ -6,9 +6,9 @@ Go-based pipeline that fetches news, generates AI metadata + video, and uploads 
 
 - **Language:** Go
 - **Entry point:** `main.go`
-- **Pipeline:** news discovery (GDELT BigQuery + Grok relevance scoring) → metadata generation (Grok, self-fetches the article) → narration (Kokoro-82M, RunPod Serverless CPU) → avatar video (LongCat-Video-Avatar-1.5, RunPod Serverless GPU) → upload (YouTube, TikTok)
+- **Pipeline:** news discovery (GDELT BigQuery + Grok relevance scoring) → metadata generation (Grok, self-fetches the article) → narration (Kokoro-82M, RunPod Serverless CPU) → avatar video (LongCat-Video-Avatar-1.6, RunPod Serverless GPU) → upload (YouTube, TikTok)
 - **Key packages:** `news/`, `metadata/`, `video/`, `media/`
-- **Video inference services:** `video/longcat-runpod/` (avatar video, deployed on an A40 48GB serverless endpoint) and `video/kokoro-runpod/` (narration TTS, deployed on a CPU serverless endpoint)
+- **Video inference services:** `video/longcat-runpod/` (avatar video, targets an A40 48GB serverless endpoint; the 1.6 build is not deployed yet and the endpoint currently has no network volume -- see its README) and `video/kokoro-runpod/` (narration TTS, deployed on a CPU serverless endpoint)
 - **Config:** Environment variables — `GCP_PROJECT_ID` (BigQuery news discovery, uses Application Default Credentials via `gcloud`), `X_AI_KEY`, `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET`, `RUNPOD_API_KEY`, `RUNPOD_ENDPOINT_ID` (LongCat), `RUNPOD_KOKORO_ENDPOINT_ID` (Kokoro, deployed), `HF_TOKEN` (model downloads)
 
 ## Knowledge Vault (`vault/`)
